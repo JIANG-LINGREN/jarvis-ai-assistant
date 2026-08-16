@@ -1,7 +1,9 @@
 """种子数据：演示租户 + 三角色用户 + 销售数据 + 知识库文档。全部幂等。
 
-- 租户/用户：acme 已存在则跳过；销售数据按行数判空；KB 文档按 filename 逐篇判存
-  （仅补缺失篇，避免「第 N 篇失败后整体跳过导致永久缺失」）。
+- 租户/用户：acme 已存在则跳过；demo 账号（DEMO_USERS，含公开已知凭据）仅当
+  settings.seed_demo 开启时创建（默认 true 供开发/演示；生产部署显式
+  JARVIS_SEED_DEMO=false，不落公开凭据）。销售数据按行数判空；KB 文档按
+  filename 逐篇判存（仅补缺失篇，避免「第 N 篇失败后整体跳过导致永久缺失」）。
 - 销售数据由 sales_rows() 确定性展开（6 个月 × 4 产品 × 3 区域），KB 文档为 3 篇中文演示文档。
 """
 import asyncio
@@ -12,9 +14,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import func, select  # noqa: E402
 
+from app.core.config import get_settings  # noqa: E402
 from app.core.db import async_session_factory  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.modules.auth.models import Tenant, User  # noqa: E402
+
+# 公开已知的 demo 演示账号：仅当 seed_demo 开启（开发/演示）时创建，
+# 生产（JARVIS_SEED_DEMO=false）绝不落库。
+DEMO_USERS = [
+    ("admin@acme.com", "Admin@123", "系统管理员", "admin"),
+    ("analyst@acme.com", "Analyst@123", "数据分析师", "analyst"),
+    ("user@acme.com", "User@123456", "普通用户", "user"),
+]
 
 DEMO_DOCS = [
     ("公司员工手册.md",
@@ -75,6 +86,7 @@ def sales_rows() -> list[tuple]:
 
 
 async def main() -> None:
+    settings = get_settings()
     async with async_session_factory()() as s:
         existing = await s.execute(select(Tenant).where(Tenant.slug == "acme"))
         tenant = existing.scalar_one_or_none()
@@ -82,16 +94,18 @@ async def main() -> None:
             tenant = Tenant(name="北极星科技", slug="acme", plan="enterprise")
             s.add(tenant)
             await s.flush()
-            users = [
-                ("admin@acme.com", "Admin@123", "系统管理员", "admin"),
-                ("analyst@acme.com", "Analyst@123", "数据分析师", "analyst"),
-                ("user@acme.com", "User@123456", "普通用户", "user"),
-            ]
-            for email, pw, name, role in users:
-                s.add(User(tenant_id=tenant.id, email=email, password_hash=hash_password(pw),
-                           display_name=name, role=role))
-            await s.commit()
-            print("seed: done - tenant acme + 3 users")
+            # demo 演示账号（含公开已知凭据）仅当 seed_demo 开启时创建
+            # （默认 true：开发/演示环境）；生产部署显式 JARVIS_SEED_DEMO=false，
+            # 不向库中落任何公开凭据。默认租户本身不受该开关影响。
+            if settings.seed_demo:
+                for email, pw, name, role in DEMO_USERS:
+                    s.add(User(tenant_id=tenant.id, email=email, password_hash=hash_password(pw),
+                               display_name=name, role=role))
+                await s.commit()
+                print("seed: done - tenant acme + 3 users")
+            else:
+                await s.commit()
+                print("seed: done - tenant acme (demo users disabled)")
 
         from app.modules.kb.models import Document  # noqa: E402
         from app.modules.kb.service import ingest_document  # noqa: E402
@@ -110,26 +124,36 @@ async def main() -> None:
 
         # 知识库文档（幂等：按 filename 逐篇判存，只补缺失篇；ingest_document 内部已 commit）
         from app.core.tenant import TenantContext  # noqa: E402
+        # 上传者归属：demo 开启时优先 admin@acme.com；无该用户则取租户内任一用户；
+        # 完全无用户（生产 demo 关闭的首启场景）跳过 KB 文档——无归属不入库，也不崩溃。
         admin_id = (await s.execute(
             select(User.id).where(User.tenant_id == tenant.id, User.email == "admin@acme.com")
-        )).scalar_one()
-        ctx = TenantContext(tenant_id=tenant.id, user_id=admin_id, role="admin")
-        missing = []
-        for filename, _content in DEMO_DOCS:
-            doc_exists = (await s.execute(
-                select(func.count()).select_from(Document).where(
-                    Document.tenant_id == tenant.id, Document.filename == filename
-                )
-            )).scalar()
-            if doc_exists == 0:
-                missing.append(filename)
-        if missing:
-            for filename, content in DEMO_DOCS:
-                if filename in missing:
-                    await ingest_document(s, ctx, filename, content, "text/markdown")
-            print(f"seed: {len(missing)} KB documents")
+        )).scalar_one_or_none()
+        if admin_id is None:
+            admin_id = (await s.execute(
+                select(User.id).where(User.tenant_id == tenant.id)
+                .order_by(User.created_at).limit(1)
+            )).scalar_one_or_none()
+        if admin_id is None:
+            print("seed: skip KB documents - no user in tenant to attribute upload")
         else:
-            print("seed: KB documents already present")
+            ctx = TenantContext(tenant_id=tenant.id, user_id=admin_id, role="admin")
+            missing = []
+            for filename, _content in DEMO_DOCS:
+                doc_exists = (await s.execute(
+                    select(func.count()).select_from(Document).where(
+                        Document.tenant_id == tenant.id, Document.filename == filename
+                    )
+                )).scalar()
+                if doc_exists == 0:
+                    missing.append(filename)
+            if missing:
+                for filename, content in DEMO_DOCS:
+                    if filename in missing:
+                        await ingest_document(s, ctx, filename, content, "text/markdown")
+                print(f"seed: {len(missing)} KB documents")
+            else:
+                print("seed: KB documents already present")
         print("seed: done")
 
 

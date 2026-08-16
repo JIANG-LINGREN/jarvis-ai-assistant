@@ -5,8 +5,9 @@ import NeonButton from '../components/common/NeonButton'
 import { useAuthStore } from '../stores/auth'
 
 export default function Login() {
-  const [email, setEmail] = useState('admin@acme.com')
-  const [password, setPassword] = useState('Admin@123')
+  // 不预填任何账号凭据：demo 账号仅存在于开发 seed，生产界面不暴露公开已知凭据
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const login = useAuthStore((s) => s.login)

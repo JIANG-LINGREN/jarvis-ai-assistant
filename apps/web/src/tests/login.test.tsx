@@ -11,6 +11,19 @@ describe('Login page', () => {
     vi.unstubAllGlobals()
   })
 
+  it('does not prefill demo credentials', () => {
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>,
+    )
+
+    // 生产界面不得预填公开已知的 demo 账号/密码
+    expect(screen.queryByDisplayValue('admin@acme.com')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Admin@123')).not.toBeInTheDocument()
+    expect(screen.getAllByDisplayValue('')).toHaveLength(2)
+  })
+
   it('shows readable error for 422 detail array (not [object Object])', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
       JSON.stringify({ detail: [{ msg: 'Input should be a valid email' }] }),

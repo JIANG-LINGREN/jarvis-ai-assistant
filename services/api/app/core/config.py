@@ -18,6 +18,11 @@ class Settings(BaseSettings):
     rate_limit_login: int = 5
     rate_limit_chat: int = 30
     rate_limit_window_seconds: int = 60
+    # demo 种子账号开关（scripts/seed.py 的 admin@acme.com 等公开已知凭据）：
+    # 默认开启供开发/演示使用；生产部署（docker-compose.prod.yml / k8s configmap）
+    # 必须显式设置 JARVIS_SEED_DEMO=false，不向库中落任何公开凭据。
+    # 注意：字段名不带 jarvis_ 前缀——env_prefix 会叠加为 JARVIS_SEED_DEMO。
+    seed_demo: bool = True
 
     llm_base_url: str = ""
     llm_api_key: str = ""

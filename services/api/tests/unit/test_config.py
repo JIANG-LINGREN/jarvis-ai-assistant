@@ -6,6 +6,14 @@ def test_settings_defaults():
     assert s.app_name == "JARVIS API"
     assert s.llm_configured is False
     assert s.access_token_minutes == 15
+    # demo 种子账号默认开启（开发/演示），生产通过环境变量显式关闭
+    assert s.seed_demo is True
+
+
+def test_settings_seed_demo_env_override(monkeypatch):
+    # 字段 seed_demo + env_prefix JARVIS_ → 环境变量 JARVIS_SEED_DEMO
+    monkeypatch.setenv("JARVIS_SEED_DEMO", "false")
+    assert Settings(_env_file=None).seed_demo is False
 
 
 def test_settings_env_prefix(monkeypatch):

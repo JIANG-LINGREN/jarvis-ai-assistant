@@ -6,5 +6,6 @@ metadata:
 data:
   JARVIS_ENVIRONMENT: "production"
   JARVIS_REDIS_URL: "redis://redis:6379/0"
+  JARVIS_SEED_DEMO: "false"
   JARVIS_LLM_BASE_URL: ""
   JARVIS_LLM_MODEL: "deepseek-chat"

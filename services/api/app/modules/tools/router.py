@@ -13,7 +13,7 @@ SessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 
 
 @router.get("")
-async def list_tools() -> list[dict]:
+async def list_tools(ctx: TenantDep) -> list[dict]:
     return [ToolSpec.schema(t) for t in TOOLS.values()]
 
 

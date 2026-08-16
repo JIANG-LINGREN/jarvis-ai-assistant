@@ -16,8 +16,10 @@ async def get_time(session: AsyncSession, ctx: TenantContext, args: dict) -> dic
 
 async def calculator(session: AsyncSession, ctx: TenantContext, args: dict) -> dict:
     expr = str(args.get("expression", ""))
-    if not expr or len(expr) > 100:
+    if not expr.strip():
         raise ValueError("expression required")
+    if len(expr) > 100:
+        raise ValueError("expression too long")
     # 白名单：仅允许数字与基本运算符
     if not all(ch in "0123456789+-*/(). %" for ch in expr):
         raise ValueError("invalid expression")
@@ -30,15 +32,22 @@ async def calculator(session: AsyncSession, ctx: TenantContext, args: dict) -> d
 
 async def send_email(session: AsyncSession, ctx: TenantContext, args: dict) -> dict:
     """演示模式：写入 outbox_emails 表，不真实外发。"""
-    to_email = str(args.get("to_email", ""))
-    subject = str(args.get("subject", ""))
-    body = str(args.get("body", ""))
+    to_email = args.get("to_email") or ""
+    subject = args.get("subject") or ""
+    body = args.get("body") or ""
+    if not isinstance(to_email, str) or not isinstance(subject, str) or not isinstance(body, str):
+        raise ValueError("invalid email args")
     if "@" not in to_email:
         raise ValueError("invalid email")
+    if len(to_email) > 255:
+        raise ValueError("email too long")
+    if len(subject) > 255:
+        raise ValueError("subject too long")
     session.add(OutboxEmail(
         tenant_id=ctx.tenant_id, to_email=to_email, subject=subject, body=body, status="queued",
     ))
     await session.flush()
+    await session.commit()
     return {"status": "queued", "to_email": to_email, "subject": subject}
 
 

@@ -1,0 +1,65 @@
+# J.A.R.V.I.S · 企业级智能助手（核心垂直切片）
+
+面向企业的贾维斯式智能助手：全息 3D 界面 + LLM 对话 + 语音 + RAG 知识库 + 多租户安全。
+本仓库为规格书（docs/superpowers/specs/）中「核心垂直切片」的实现。
+
+## 快速开始
+
+前置：Docker Desktop（运行中）、Node 24、Python 3.11。
+
+```bash
+# 1. 配置（复制并填写 LLM Key，可选）
+cp .env.example .env
+
+# 2. 一键启动（数据库 + 后端 + 前端）
+scripts/start.bat        # Windows
+# bash scripts/dev.sh    # Git Bash
+
+# 3. 打开 http://localhost:5173
+#    演示账号：admin@acme.com / Admin@123
+```
+
+## 核心能力
+
+| 能力 | 说明 |
+|---|---|
+| 全息界面 | Three.js 变形核心（地球→能量环→数据流→进度环）+ 混合 HUD |
+| 对话 | SSE 流式输出、打字机、情感分析、工具调用（Function Calling） |
+| 语音 | Web Speech API（Chrome/Edge），语音输入/播报 + 波形 |
+| RAG | 文档上传→切片→嵌入→pgvector 检索→带引用回答（无嵌入 API 自动降级关键词） |
+| 安全 | JWT+Refresh 轮换、RBAC、多租户行级隔离、审计日志、限流 |
+| 可观测 | Prometheus 指标 + Grafana（profile monitoring）、结构化日志 |
+
+## 技术栈
+
+前端 Vite + React 19 + TS strict + React Three Fiber + Tailwind + zustand + ECharts
+后端 FastAPI + SQLAlchemy async + PostgreSQL 16 (pgvector) + Redis + Alembic
+基础设施 docker-compose / K8s 参考清单 / GitHub Actions
+
+## 文档
+
+- [架构设计](docs/architecture.md)
+- [部署手册](docs/deployment.md)
+- [用户手册](docs/user-guide.md)
+- API 文档：http://localhost:8000/docs（Swagger）
+
+## 目录结构
+
+见 docs/architecture.md §项目结构。
+
+## 测试
+
+```bash
+cd services/api && ../../.venv/Scripts/python -m pytest tests/unit      # 单元
+../../.venv/Scripts/python -m pytest tests/integration -m integration   # 集成
+cd apps/web && npm test                                                 # 前端
+```
+
+集成测试前置条件（重要契约，必须写清）：
+- 本地 Postgres 需运行于 5433 端口并创建测试库 jarvis_test
+- 运行前设置环境变量：`JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test`
+- 集成测试绝不允许跑在开发库 jarvis 上（测试会 TRUNCATE 全部表）
+
+## 路线图（后续切片）
+
+阶段 3：连接器框架、工作流引擎、定时任务 · 阶段 4：手势控制、AR、管理后台完整版 · 阶段 5：生产部署 K8s

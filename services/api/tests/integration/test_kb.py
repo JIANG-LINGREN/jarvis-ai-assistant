@@ -66,6 +66,42 @@ async def test_ingest_and_search_roundtrip():
         assert "年假" in hits[0]["snippet"]
 
 
+async def test_search_escapes_wildcards():
+    """ILIKE 通配符转义：q='%' 只按字面匹配，关键词路不命中（分数仅向量路单路贡献）。
+
+    实测（修复前）：q='%' 返回全部 chunks，score≈0.0328（1/61+1/61 双路贡献）；
+    修复后关键词路被转义为空（chunks 无字面 %），分数 ≤ 1/61≈0.0164。
+    阈值 0.03 可判别：双路贡献最小 1/64+1/64≈0.03125 > 0.03，单路最大 1/61≈0.0164 < 0.03。
+    向量路对 '%' 仍有确定性伪向量，因此 hits 非空（KeywordFallback 对 '%' 分词为字面 token）。
+    """
+    async with async_session_factory()() as s:
+        await ingest_document(
+            s, CTX, "手册.md",
+            "# 员工手册\n\n" + "年假制度：满一年 5 天。\n\n" * 40,
+            "text/markdown",
+        )
+        hits = await hybrid_search(s, "t-int", "%", top_k=3)
+        assert hits, "向量路应仍命中"
+        assert len(hits) <= 3
+        assert all(h["score"] < 0.03 for h in hits), "关键词路必须被转义，分数只能来自向量路"
+
+
+async def test_ingest_falls_back_on_embedding_error(monkeypatch):
+    """provider.embed 抛错 → 降级 KeywordFallback → doc 仍入库 status='ready'。"""
+
+    class BrokenProvider:
+        async def embed(self, texts):
+            raise RuntimeError("embedding api down")
+
+    monkeypatch.setattr("app.modules.kb.service.get_embedding_provider", lambda: BrokenProvider())
+    async with async_session_factory()() as s:
+        doc = await ingest_document(s, CTX, "降级.md", "降级路径测试内容。", "text/plain")
+        assert doc.status == "ready"
+        assert doc.chunk_count >= 1
+        hits = await hybrid_search(s, "t-int", "降级", top_k=3)
+        assert hits
+
+
 async def test_tenant_isolation_in_search():
     async with async_session_factory()() as s:
         await ingest_document(

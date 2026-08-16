@@ -42,10 +42,14 @@ async def ingest_document(
     try:
         vectors = await provider.embed(chunks)
     except Exception:  # noqa: BLE001
-        log.warning("embedding.failed.fallback", filename=filename)
+        log.warning("embedding.failed.fallback", filename=filename, exc_info=True)
         vectors = await KeywordFallbackEmbeddingProvider().embed(chunks)
 
-    for i, (chunk, vec) in enumerate(zip(chunks, vectors, strict=False)):
+    for i, (chunk, vec) in enumerate(zip(chunks, vectors, strict=True)):
+        if len(vec) != 1024:
+            raise ValueError(
+                f"嵌入维度 {len(vec)} 与库列 1024 不匹配，请检查 embedding model 配置"
+            )
         session.add(DocumentChunk(
             document_id=doc.id, tenant_id=ctx.tenant_id, chunk_index=i,
             content=chunk, embedding=vec,

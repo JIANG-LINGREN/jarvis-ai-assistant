@@ -9,7 +9,7 @@ from app.core.db import get_db_session
 from app.core.deps import TenantDep
 from app.modules.kb.models import Document
 from app.modules.kb.retriever import hybrid_search
-from app.modules.kb.service import delete_document, ingest_document
+from app.modules.kb.service import MAX_DOC_SIZE, delete_document, ingest_document
 
 router = APIRouter(prefix="/kb", tags=["kb"])
 
@@ -19,6 +19,9 @@ SUPPORTED_TYPES = {
     "text/markdown", "text/plain", "text/md",
     "application/pdf", "application/octet-stream",
 }
+
+
+_READ_CHUNK = 1024 * 1024  # 大小未知时按 1MB 块读，累计超限即早退 413
 
 
 @router.post("/documents")
@@ -31,7 +34,21 @@ async def upload_document(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             f"unsupported content type: {content_type}",
         )
-    content = (await file.read()).decode("utf-8", errors="replace")
+    # 预检：Content-Length 已知时直接拒绝，避免大文件全量物化到内存
+    if file.size is not None and file.size > MAX_DOC_SIZE:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "文档超过 2MB 限制")
+    # 大小未知：分块读，累计超过上限立即 413（最多多读 1MB）
+    size_so_far = 0
+    parts: list[bytes] = []
+    while True:
+        chunk = await file.read(min(_READ_CHUNK, MAX_DOC_SIZE - size_so_far + 1))
+        if not chunk:
+            break
+        size_so_far += len(chunk)
+        if size_so_far > MAX_DOC_SIZE:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "文档超过 2MB 限制")
+        parts.append(chunk)
+    content = b"".join(parts).decode("utf-8", errors="replace")
     if not content.strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "空文件")
     try:

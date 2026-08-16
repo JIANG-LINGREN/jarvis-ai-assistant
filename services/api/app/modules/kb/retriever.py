@@ -14,6 +14,11 @@ __all__ = ["hybrid_search", "has_ready_documents"]
 _RRF_K = 60
 
 
+def _escape_like(query: str) -> str:
+    """转义 ILIKE 通配符：\\、%、_ 均按字面处理（先转义反斜杠本身）。"""
+    return query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def hybrid_search(
     session: AsyncSession, tenant_id: str, query: str, top_k: int = 5
 ) -> list[dict[str, Any]]:
@@ -36,8 +41,9 @@ async def hybrid_search(
         select(DocumentChunk.document_id, DocumentChunk.content)
         .where(
             DocumentChunk.tenant_id == tenant_id,
-            DocumentChunk.content.ilike(f"%{query}%"),
+            DocumentChunk.content.ilike(f"%{_escape_like(query)}%", escape="\\"),
         )
+        .order_by(DocumentChunk.chunk_index)
         .limit(top_k * 4)
     )
     kw_hits = [(row.document_id, row.content) for row in kw_result]

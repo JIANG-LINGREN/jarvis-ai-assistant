@@ -1,12 +1,30 @@
-from fastapi import FastAPI
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import generate_latest
 
 from app.core.config import get_settings
-from app.core.logging import setup_logging
+from app.core.health import check_dependencies
+from app.core.logging import get_logger, setup_logging
+from app.core.metrics import REQUEST_COUNT, REQUEST_LATENCY
 from app.modules.auth.router import router as auth_router
 
-setup_logging()
-app = FastAPI(title=get_settings().app_name, version="0.1.0")
+log = get_logger("main")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    setup_logging()
+    log.info("jarvis api starting", env=get_settings().environment)
+    yield
+    log.info("jarvis api stopped")
+
+
+app = FastAPI(title=get_settings().app_name, version="0.1.0", lifespan=lifespan)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -14,4 +32,35 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def metrics_middleware(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    REQUEST_COUNT.labels(request.method, request.url.path).inc()
+    REQUEST_LATENCY.labels(request.method, request.url.path).observe(time.perf_counter() - start)
+    return response
+
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+async def readyz():
+    deps = await check_dependencies()
+    ready = all(deps.values())
+    return JSONResponse(
+        {"status": "ready" if ready else "degraded", "dependencies": deps},
+        status_code=200 if ready else 503,
+    )
+
+
+@app.get("/metrics")
+async def metrics():
+    return Response(generate_latest(), media_type="text/plain")
+
+
 app.include_router(auth_router, prefix="/api/v1")

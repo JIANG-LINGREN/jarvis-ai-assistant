@@ -85,7 +85,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             } else {
               useHologramStore.getState().endTask()
               if (ev.tool?.status === 'done' && ev.tool.result) {
-                set({ toolResults: [...get().toolResults, { name: ev.tool.name!, result: ev.tool.result }] })
+                set({ toolResults: [...get().toolResults, { name: ev.tool.name, result: ev.tool.result }] })
               }
             }
             break

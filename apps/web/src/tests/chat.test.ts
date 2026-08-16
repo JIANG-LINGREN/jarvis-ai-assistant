@@ -85,6 +85,36 @@ describe('chat store', () => {
     expect(useChatStore.getState().toolResults).toEqual([])
   })
 
+  it('ignores a tool done event without a result payload', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'done' } },
+      { type: 'done', content: '完成' },
+    ])))
+    await useChatStore.getState().send('测试')
+    expect(useChatStore.getState().toolResults).toEqual([])
+  })
+
+  it('appends multiple tool results in stream order', async () => {
+    const calcResult = { value: 42 }
+    const salesResult = {
+      rows: [{ month: 1, product: 'A', region: '华东', units: 1, revenue: 100 }],
+      summary: { total_revenue: 100, total_units: 1, count: 1 },
+      truncated: false,
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'calculator', status: 'running' } },
+      { type: 'tool', tool: { name: 'calculator', status: 'done', result: calcResult } },
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'running' } },
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'done', result: salesResult } },
+      { type: 'done', content: '完成' },
+    ])))
+    await useChatStore.getState().send('测试')
+    expect(useChatStore.getState().toolResults).toEqual([
+      { name: 'calculator', result: calcResult },
+      { name: 'demo_sales_query', result: salesResult },
+    ])
+  })
+
   it('clears tool results on reset', () => {
     useChatStore.setState({
       toolResults: [{ name: 'demo_sales_query', result: { rows: [] } }],

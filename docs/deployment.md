@@ -116,7 +116,7 @@ Prometheus 每 15 秒抓取 API 的 `/metrics`（容器网络内 `api:8000`）�
 
 ## 5. 生产部署
 
-> **注**：`docker-compose.prod.yml` 与 `infra/k8s/` 参考清单属 M6-4 生产部署里程碑，当前切片仓库中尚不存在；以下命令描述预期形态，文件落地前不可执行。
+> **注**：compose.prod 与 k8s 参考清单随 M6-4 交付，可直接执行（secret.example.yaml 复制为 secret.yaml 并填入真实值，且加入 .gitignore）。
 
 ### 5.1 生产参考（docker compose）
 

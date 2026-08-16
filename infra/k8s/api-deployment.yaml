@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jarvis-api
+  namespace: jarvis
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: jarvis-api }
+  template:
+    metadata:
+      labels: { app: jarvis-api }
+    spec:
+      containers:
+        - name: api
+          image: jarvis-api:latest
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: jarvis-api-config }
+            - secretRef: { name: jarvis-api-secret }
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: { cpu: "250m", memory: "256Mi" }
+            limits: { cpu: "1", memory: "512Mi" }

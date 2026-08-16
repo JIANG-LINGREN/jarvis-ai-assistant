@@ -94,6 +94,41 @@ describe('chat store', () => {
     expect(useChatStore.getState().toolResults).toEqual([])
   })
 
+  it('surfaces a tool error message into the assistant bubble', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'running' } },
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'error', message: '权限不足' } },
+      { type: 'done', content: '完成' },
+    ])))
+    await useChatStore.getState().send('测试')
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.content).toContain('工具「demo_sales_query」失败：权限不足')
+    // error 事件不产出 toolResults（只有 done + result 才收录）
+    expect(useChatStore.getState().toolResults).toEqual([])
+  })
+
+  it('falls back to a generic label when a tool error has no message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'calculator', status: 'error' } },
+      { type: 'done', content: '完成' },
+    ])))
+    await useChatStore.getState().send('测试')
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.content).toContain('工具「calculator」失败：未知错误')
+  })
+
+  it('keeps the tool error note after the authoritative done content arrives', async () => {
+    // 真实流：工具 error 后模型继续产出，done.content 替换正文——失败备注必须保留
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'running' } },
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'error', message: '数据库超时' } },
+      { type: 'done', content: '请稍后重试。' },
+    ])))
+    await useChatStore.getState().send('测试')
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.content).toBe('请稍后重试。\n\n⚠ 工具「demo_sales_query」失败：数据库超时')
+  })
+
   it('appends multiple tool results in stream order', async () => {
     const calcResult = { value: 42 }
     const salesResult = {

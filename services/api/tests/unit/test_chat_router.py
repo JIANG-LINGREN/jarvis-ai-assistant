@@ -12,6 +12,7 @@ from app.core.security import create_access_token
 from app.main import app
 from app.modules.chat import router as chat_router
 from app.modules.chat.models import ChatMessage, ChatSession
+from app.modules.chat.providers import LLMNotConfiguredError
 
 
 @pytest.fixture
@@ -30,6 +31,21 @@ def make_client():
 
     yield _make
     app.dependency_overrides.clear()
+
+
+class _CounterStub:
+    """模拟 prometheus Counter：记录 labels 实参，inc() 为 no-op（M6-6 指标断言）。"""
+
+    class _Child:
+        def inc(self, amount: int = 1) -> None:
+            return None
+
+    def __init__(self, labels_calls: list[str]) -> None:
+        self.labels_calls = labels_calls
+
+    def labels(self, module: str) -> "_CounterStub._Child":
+        self.labels_calls.append(module)
+        return self._Child()
 
 
 def test_send_message_429_when_rate_limited(make_client, fake_redis, monkeypatch):
@@ -209,3 +225,55 @@ def test_send_message_streams_generic_error_without_leak(make_client, fake_redis
     assert resp.status_code == 200
     assert "服务异常，请稍后重试" in resp.text
     assert "secret detail" not in resp.text
+    # 分类边界：同属 RuntimeError 的「LLM 未配置」文案不得出现在未知异常路径
+    assert "请设置 JARVIS_LLM_BASE_URL" not in resp.text
+
+
+def test_send_message_streams_llm_not_configured_message(make_client, fake_redis, monkeypatch):
+    """LLM 未配置（构造 provider 抛 LLMNotConfiguredError）→ SSE error 事件
+    为可行动文案（指出需设置的变量），而非通用占位。"""
+
+    class _NotConfiguredService:
+        async def stream_reply(self, session, ctx, session_id, content):
+            raise LLMNotConfiguredError("JARVIS_LLM_BASE_URL / JARVIS_LLM_API_KEY 未配置")
+            yield  # unreachable: 保持 async generator 协议
+
+    monkeypatch.setattr(chat_router, "ChatService", _NotConfiguredService)
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(id="s1", tenant_id="t1", user_id="u1")],
+    ))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.post(
+        "/api/v1/chat/sessions/s1/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"content": "hi"},
+    )
+    assert resp.status_code == 200
+    assert "LLM 未配置：请设置 JARVIS_LLM_BASE_URL 与 JARVIS_LLM_API_KEY" in resp.text
+
+
+def test_send_message_streams_error_increments_chat_metric(make_client, fake_redis, monkeypatch):
+    """SSE error 事件必须计入 jarvis_errors_total{module="chat"}：SSE 错误以 200
+    发出，HTTP 中间件（仅 >=500）不感知，漏计会使默认部署（无 LLM）错误率恒 0。"""
+
+    class _BoomService:
+        async def stream_reply(self, session, ctx, session_id, content):
+            raise RuntimeError("boom")
+            yield  # unreachable: 保持 async generator 协议
+
+    labels_calls: list[str] = []
+    monkeypatch.setattr(chat_router, "ERRORS", _CounterStub(labels_calls))
+    monkeypatch.setattr(chat_router, "ChatService", _BoomService)
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(id="s1", tenant_id="t1", user_id="u1")],
+    ))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.post(
+        "/api/v1/chat/sessions/s1/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"content": "hi"},
+    )
+    assert resp.status_code == 200
+    assert labels_calls == ["chat"]

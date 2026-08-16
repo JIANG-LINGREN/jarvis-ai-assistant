@@ -179,8 +179,16 @@ class OpenAICompatProvider:
         return "".join(parts)
 
 
+class LLMNotConfiguredError(RuntimeError):
+    """LLM 配置缺失（JARVIS_LLM_BASE_URL / JARVIS_LLM_API_KEY 未设置）时抛出。
+
+    与 RuntimeError 的区别：上层（chat router 的 SSE 分支）按类型识别
+    「未配置」这一已知状态，向用户下发可行动文案，而非通用占位。
+    """
+
+
 def get_llm_provider() -> LLMProvider:
     settings = get_settings()
     if not settings.llm_configured:
-        raise RuntimeError("JARVIS_LLM_BASE_URL / JARVIS_LLM_API_KEY 未配置")
+        raise LLMNotConfiguredError("JARVIS_LLM_BASE_URL / JARVIS_LLM_API_KEY 未配置")
     return OpenAICompatProvider()

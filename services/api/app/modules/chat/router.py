@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import async_session_factory, get_db_session
 from app.core.deps import TenantDep
 from app.core.logging import get_logger
+from app.core.metrics import ERRORS
 from app.modules.chat.models import ChatMessage, ChatSession
+from app.modules.chat.providers import LLMNotConfiguredError
 from app.modules.chat.schemas import MessageOut, SendMessageRequest, SessionOut
 from app.modules.chat.service import ChatService
 
@@ -98,7 +100,7 @@ async def send_message(
         # 断连时经 GeneratorExit 的 async with 正确关闭连接。
         async with async_session_factory()() as stream_session:
             try:
-                # 惰性构造：LLM 未配置时在此抛 RuntimeError，转为 SSE error 事件而非 500
+                # 惰性构造：LLM 未配置时在此抛 LLMNotConfiguredError，转为 SSE error 事件而非 500
                 service = ChatService()
                 async for event in service.stream_reply(
                     stream_session, ctx, session_id, body.content
@@ -108,11 +110,17 @@ async def send_message(
                 msg = json.dumps({"type": "error", "message": exc.detail}, ensure_ascii=False)
                 yield f"data: {msg}\n\n"
             except Exception as exc:  # noqa: BLE001
-                # 完整异常只进日志，SSE 下发通用消息（不泄漏 SQL/provider 细节）
+                # 完整异常只进日志，SSE 下发分类消息：已知「LLM 未配置」→ 可行动
+                # 文案；其余 → 通用文案（绝不泄漏异常内部细节，只按类型二分类）。
+                # SSE 错误以 200 发出，HTTP 中间件不感知，必须在此计入手动错误
+                # 指标，否则默认部署（无 LLM）下 jarvis_errors_total 恒为 0。
+                ERRORS.labels("chat").inc()
                 log.error("chat.stream_error", exc_info=exc)
-                msg = json.dumps(
-                    {"type": "error", "message": "服务异常，请稍后重试"}, ensure_ascii=False
-                )
+                if isinstance(exc, LLMNotConfiguredError):
+                    message = "LLM 未配置：请设置 JARVIS_LLM_BASE_URL 与 JARVIS_LLM_API_KEY"
+                else:
+                    message = "服务异常，请稍后重试"
+                msg = json.dumps({"type": "error", "message": message}, ensure_ascii=False)
                 yield f"data: {msg}\n\n"
 
     return StreamingResponse(

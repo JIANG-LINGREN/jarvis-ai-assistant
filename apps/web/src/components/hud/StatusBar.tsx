@@ -3,7 +3,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useSystemStore } from '../../stores/system'
 
 export default function StatusBar() {
-  const { now, apiOnline, wsOnline, notifications, tick } = useSystemStore()
+  const { now, apiOnline, notifications, tick } = useSystemStore()
   const user = useAuthStore((s) => s.user)
 
   useEffect(() => {
@@ -21,7 +21,9 @@ export default function StatusBar() {
       <div className="flex items-center gap-4 text-[11px] tracking-widest text-jarvis-cyan">
         <span className="font-display font-bold text-jarvis-glow">J.A.R.V.I.S</span>
         <span className="flex items-center gap-1">API {dot(apiOnline)}</span>
-        <span className="flex items-center gap-1">LINK {dot(wsOnline)}</span>
+        {/* /ws/events 为后续切片（连接器框架/工作流引擎）能力，后端尚无 WS 路由；
+            显式降范围：不渲染 LINK 指示灯——setWsOnline 无实现，常红圆点只会误导。 */}
+        <span className="text-slate-400">WS 规划中</span>
         <span className="hidden text-slate-400 sm:inline">租户：{user?.email.split('@')[1] ?? '—'}</span>
       </div>
       <div className="flex items-center gap-3">

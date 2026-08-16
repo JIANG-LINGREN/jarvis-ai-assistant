@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import GlassPanel from '../common/GlassPanel'
 import NeonButton from '../common/NeonButton'
 import MessageBubble from './MessageBubble'
@@ -9,6 +9,10 @@ export default function ChatPanel() {
   const { messages, streaming, send, initSession } = useChatStore()
   const [input, setInput] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  // C1: 稳定引用（setInput 恒定），防止 VoiceButton 的 [transcript, onResult] effect
+  // 因内联箭头每次重渲染都换新引用而反复回注陈旧 transcript（语音使用后键盘输入失效）
+  const onResult = useCallback((text: string) => setInput(text), [])
 
   useEffect(() => {
     void initSession()
@@ -41,7 +45,7 @@ export default function ChatPanel() {
         ))}
       </div>
       <div className="flex items-center gap-2 border-t border-jarvis-cyan/20 p-3">
-        <VoiceButton onResult={(text) => setInput(text)} />
+        <VoiceButton onResult={onResult} />
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}

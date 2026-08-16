@@ -13,18 +13,24 @@ export default function VoiceButton({ onResult }: { onResult: (text: string) => 
     if (transcript) onResult(transcript)
   }, [transcript, onResult])
 
-  // 波形随 3D 状态联动：JARVIS 说话 → 波形活跃
+  // 波形随 3D 状态联动：JARVIS 说话 → 波形活跃。
+  // I1: 带守卫的双向同步——speaking 时置位；结束且 mode 仍为 speaking（无人抢占）时恢复 idle，
+  // 绝不盲覆盖 task/data 等其他模式。M3-3 接入 speak 后，done→idle 与 speak onstart 的
+  // 异步间隙由「仅当 mode 仍为 speaking 才恢复」这一守卫兜底（与 chat store 的 finally 兜底同哲学）。
   useEffect(() => {
-    if (speaking) useHologramStore.getState().setMode('speaking')
+    const store = useHologramStore.getState()
+    if (speaking) store.setMode('speaking')
+    else if (store.mode === 'speaking') store.setMode('idle')
   }, [speaking])
 
   if (!supported) return null // 降级：直接隐藏语音入口
 
   return (
     <div className="relative flex items-center gap-2">
-      {listening && (
+      {(listening || speaking) && (
         <div className="absolute bottom-full left-0 mb-2 w-48">
-          <Waveform active />
+          {/* I2: active 由状态驱动传入，speaking（JARVIS 说话）时波形同样呈现 */}
+          <Waveform active={listening || speaking} />
         </div>
       )}
       <button

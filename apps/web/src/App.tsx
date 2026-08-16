@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
+import Admin from './pages/Admin'
 import Login from './pages/Login'
 import Main from './pages/Main'
 import { useAuthStore } from './stores/auth'
@@ -19,7 +20,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/" element={user ? <Main /> : <Navigate to="/login" replace />} />
-      <Route path="/admin" element={user?.role === 'admin' ? <Main /> : <Navigate to="/" replace />} />
+      <Route path="/admin" element={user?.role === 'admin' ? <Admin /> : <Navigate to="/" replace />} />
     </Routes>
   )
 }

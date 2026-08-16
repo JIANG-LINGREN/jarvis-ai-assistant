@@ -9,7 +9,7 @@ from prometheus_client import generate_latest
 from app.core.config import get_settings
 from app.core.health import check_dependencies
 from app.core.logging import get_logger, setup_logging
-from app.core.metrics import ERRORS, REQUEST_COUNT, REQUEST_LATENCY
+from app.core.metrics import ERRORS, REQUEST_COUNT, REQUEST_LATENCY, _normalize_path
 from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.chat.router import router as chat_router
@@ -43,19 +43,24 @@ async def metrics_middleware(request: Request, call_next):
     if request.url.path == "/metrics":
         # 排除 /metrics 自身，避免自监控循环
         return await call_next(request)
+    # 归一化 path label：UUID/数字/工具名等动态段替换为占位符，避免高基数
+    path = _normalize_path(request.url.path)
     start = time.perf_counter()
     try:
         response = await call_next(request)
     except BaseException:
         ERRORS.labels("http").inc()
-        REQUEST_COUNT.labels(request.method, request.url.path).inc()
-        REQUEST_LATENCY.labels(request.method, request.url.path).observe(
+        REQUEST_COUNT.labels(request.method, path).inc()
+        REQUEST_LATENCY.labels(request.method, path).observe(
             time.perf_counter() - start
         )
         raise
     else:
-        REQUEST_COUNT.labels(request.method, request.url.path).inc()
-        REQUEST_LATENCY.labels(request.method, request.url.path).observe(
+        if response.status_code >= 500:
+            # 显式 5xx（如 HTTPException(500)）同样计入错误
+            ERRORS.labels("http").inc()
+        REQUEST_COUNT.labels(request.method, path).inc()
+        REQUEST_LATENCY.labels(request.method, path).observe(
             time.perf_counter() - start
         )
         return response

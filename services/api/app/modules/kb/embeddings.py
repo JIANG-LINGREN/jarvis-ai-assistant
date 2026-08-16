@@ -58,6 +58,11 @@ class KeywordFallbackEmbeddingProvider:
 
 
 def get_embedding_provider() -> EmbeddingProvider:
+    """按配置选择 Provider，不做运行时降级。
+
+    M4-2 ingest 注意：OpenAICompatEmbeddingProvider 发起请求失败时不会自动
+    切换——调用方需自行 try/except 并降级到 KeywordFallbackEmbeddingProvider。
+    """
     settings = get_settings()
     if settings.embedding_base_url and settings.embedding_api_key:
         return OpenAICompatEmbeddingProvider()

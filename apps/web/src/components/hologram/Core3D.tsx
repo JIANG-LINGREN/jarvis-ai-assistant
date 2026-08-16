@@ -9,7 +9,7 @@ const RING_R = 2.6
 const PARTICLE_COUNT = 900
 
 function makeParticlePositions(): Float32Array {
-  // 粒子沿大圆环与球面分布，形成数据流轨迹
+  // 粒子沿大圆环分布，形成数据流轨迹
   const pos = new Float32Array(PARTICLE_COUNT * 3)
   for (let i = 0; i < PARTICLE_COUNT; i++) {
     const t = (i / PARTICLE_COUNT) * Math.PI * 2
@@ -64,7 +64,6 @@ export default function Core3D() {
     }
     if (arcRef.current) {
       arcRef.current.rotation.z = t * 0.2
-      arcRef.current.scale.x = params.progressArc || 0.0001
     }
   })
 
@@ -92,9 +91,9 @@ export default function Core3D() {
       <points ref={particlesRef} geometry={particleGeometry}>
         <pointsMaterial color="#67e8f9" size={0.045} sizeAttenuation transparent opacity={0.5} />
       </points>
-      {/* 进度弧（任务模式） */}
-      <mesh ref={arcRef} rotation={[0, 0, 0]}>
-        <torusGeometry args={[RING_R * 1.18, 0.03, 8, 64, Math.PI * 2]} />
+      {/* 进度弧（任务模式）：按进度生成弧线几何，进度为 0 时不渲染 */}
+      <mesh ref={arcRef} rotation={[0, 0, 0]} visible={params.progressArc > 0}>
+        <torusGeometry args={[RING_R * 1.18, 0.03, 8, 64, Math.max(params.progressArc, 0.001) * Math.PI * 2]} />
         <meshBasicMaterial color="#a5f3fc" transparent opacity={0.95} />
       </mesh>
     </group>

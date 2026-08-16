@@ -61,6 +61,42 @@ describe('paramsForMode', () => {
     })
   })
 
+  it('speaking mode: exact param values', () => {
+    expect(paramsForMode('speaking', 0, 0)).toEqual({
+      ringSpeed: 2.2,
+      ringPulse: 0.8,
+      particleFlow: 0.3,
+      particleSize: 0.045,
+      progressArc: 0,
+      glowIntensity: 1.4,
+      globeOpacity: 0.85,
+    })
+  })
+
+  it('data mode: exact param values', () => {
+    expect(paramsForMode('data', 0, 0)).toEqual({
+      ringSpeed: 1.4,
+      ringPulse: 0.4,
+      particleFlow: 1,
+      particleSize: 0.06,
+      progressArc: 0,
+      glowIntensity: 1.0,
+      globeOpacity: 0.6,
+    })
+  })
+
+  it('task mode: exact param values with progressArc from passed progress', () => {
+    expect(paramsForMode('task', 0.37, 0)).toEqual({
+      ringSpeed: 0.8,
+      ringPulse: 0.2,
+      particleFlow: 0.5,
+      particleSize: 0.04,
+      progressArc: 0.37,
+      glowIntensity: 0.9,
+      globeOpacity: 0.5,
+    })
+  })
+
   it('is deterministic across calls', () => {
     for (const mode of modes) {
       expect(paramsForMode(mode, 0.5, 0.5)).toEqual(paramsForMode(mode, 0.5, 0.5))

@@ -55,7 +55,7 @@ export default function ChatPanel() {
           <input type="checkbox" checked={voiceReply} onChange={(e) => setVoiceReply(e.target.checked)} className="accent-cyan-400" />
           回复语音播报
         </label>
-        <span className="text-[10px] text-slate-500">降级说明：浏览器不支持语音时自动隐藏麦克风</span>
+        <span className="text-[10px] text-slate-500">降级说明：浏览器不支持语音时相关功能自动降级</span>
       </div>
       <div className="flex items-center gap-2 border-t border-jarvis-cyan/20 p-3">
         <VoiceButton onResult={onResult} />

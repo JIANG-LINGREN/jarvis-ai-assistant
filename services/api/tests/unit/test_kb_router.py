@@ -31,6 +31,9 @@ class StubSession:
     def add(self, obj):
         pass
 
+    async def flush(self):
+        pass
+
     async def commit(self):
         self.commits += 1
 

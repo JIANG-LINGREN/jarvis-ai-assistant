@@ -14,6 +14,14 @@ log = get_logger(__name__)
 MAX_DOC_SIZE = 2 * 1024 * 1024  # 2MB
 
 
+class DocTooLargeError(ValueError):
+    """文档超过 2MB 限制（router 映射为 413）。
+
+    其余 ValueError（嵌入维度不符、zip(strict=True) 长度不符）属配置/数据错误，
+    应返回 500 而非 413——避免「配置错误被报成实体过大」的语义错位。
+    """
+
+
 async def has_ready_documents(session: AsyncSession, tenant_id: str) -> bool:
     result = await session.execute(
         select(func.count()).select_from(Document).where(
@@ -28,7 +36,7 @@ async def ingest_document(
 ) -> Document:
     """切片 → 嵌入 → 入库。嵌入失败时降级为关键词模式（仍入库，检索退化为 FTS）。"""
     if len(content.encode("utf-8")) > MAX_DOC_SIZE:
-        raise ValueError("文档超过 2MB 限制")
+        raise DocTooLargeError("文档超过 2MB 限制")
     doc = Document(
         tenant_id=ctx.tenant_id, uploader_id=ctx.user_id, filename=filename,
         title=filename.rsplit(".", 1)[0], content_type=content_type,

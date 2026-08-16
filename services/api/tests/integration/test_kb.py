@@ -69,10 +69,14 @@ async def test_ingest_and_search_roundtrip():
 async def test_search_escapes_wildcards():
     """ILIKE 通配符转义：q='%' 只按字面匹配，关键词路不命中（分数仅向量路单路贡献）。
 
-    实测（修复前）：q='%' 返回全部 chunks，score≈0.0328（1/61+1/61 双路贡献）；
-    修复后关键词路被转义为空（chunks 无字面 %），分数 ≤ 1/61≈0.0164。
-    阈值 0.03 可判别：双路贡献最小 1/64+1/64≈0.03125 > 0.03，单路最大 1/61≈0.0164 < 0.03。
-    向量路对 '%' 仍有确定性伪向量，因此 hits 非空（KeywordFallback 对 '%' 分词为字面 token）。
+    断言上界推导（对任意 chunk 数与任意排名严格成立）：
+    - 转义生效 ⇒ 关键词路为空，每 chunk 分数至多来自单路位置 0 → max = 1/61 ≈ 0.01639；
+    - 转义失效（'%%%' 匹配全部）⇒ 每 chunk 双路贡献，两路排名均 ∈ [0, top_k*4-1]=[0,11]
+      → min 合并分 = 1/72 + 1/72 ≈ 0.02778 > 0.0165。
+    因此断言 all(score < 0.0165) 可判别且不会误绿（注：2/61≈0.0328 上界不够——两路
+    排名不同时合并分可低于 2/61 却仍为双路贡献，存在误绿窗口）。
+    向量路对 '%' 仍有确定性伪向量故 hits 非空（RRF 分数只由排名决定，与相似度幅值无关，
+    token 哈希碰撞最多改变排名，无法把分数推到 1/61 以上，故无误红）。
     """
     async with async_session_factory()() as s:
         await ingest_document(
@@ -83,7 +87,7 @@ async def test_search_escapes_wildcards():
         hits = await hybrid_search(s, "t-int", "%", top_k=3)
         assert hits, "向量路应仍命中"
         assert len(hits) <= 3
-        assert all(h["score"] < 0.03 for h in hits), "关键词路必须被转义，分数只能来自向量路"
+        assert all(h["score"] < 0.0165 for h in hits), "关键词路必须被转义，分数只能来自向量路"
 
 
 async def test_ingest_falls_back_on_embedding_error(monkeypatch):

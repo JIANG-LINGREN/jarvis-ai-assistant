@@ -9,7 +9,12 @@ from app.core.db import get_db_session
 from app.core.deps import TenantDep
 from app.modules.kb.models import Document
 from app.modules.kb.retriever import hybrid_search
-from app.modules.kb.service import MAX_DOC_SIZE, delete_document, ingest_document
+from app.modules.kb.service import (
+    MAX_DOC_SIZE,
+    DocTooLargeError,
+    delete_document,
+    ingest_document,
+)
 
 router = APIRouter(prefix="/kb", tags=["kb"])
 
@@ -55,7 +60,7 @@ async def upload_document(
         doc = await ingest_document(
             session, ctx, file.filename or "untitled.txt", content, content_type
         )
-    except ValueError as exc:
+    except DocTooLargeError as exc:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, str(exc)) from exc
     await write_audit(session, ctx, "kb.upload", "document", doc.id, {"filename": doc.filename})
     await session.commit()

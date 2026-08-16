@@ -93,4 +93,4 @@ A：触发了限流——登录每分钟 5 次（按 IP+邮箱）、对话每分
 A：请确认格式（Markdown/文本/PDF）与大小（≤2MB）；文档状态显示 `failed` 时删除后重新上传。
 
 **Q：需要演示数据时清空了怎么办？**
-A：种子数据可在仓库根执行 `scripts/seed.py`（幂等，只会补齐缺失数据，不会覆盖已有内容）。
+A：种子数据脚本位于 `services/api/scripts/seed.py`，可在 `services/api` 目录执行 `../../.venv/Scripts/python scripts/seed.py`（幂等，只会补齐缺失数据，不会覆盖已有内容）。

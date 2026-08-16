@@ -19,6 +19,10 @@ def test_password_hash_roundtrip():
     assert not verify_password("wrong", h)
 
 
+def test_verify_password_rejects_malformed_hash():
+    assert verify_password("whatever", "not-a-bcrypt-hash") is False
+
+
 def test_access_token_roundtrip():
     token = create_access_token(tenant_id="t1", user_id="u1", role="admin")
     payload = decode_access_token(token)
@@ -35,21 +39,54 @@ def test_access_token_expiry():
     assert payload["type"] == "access"
 
 
+def test_decode_rejects_non_access_token():
+    settings = get_settings()
+    token = pyjwt.encode(
+        {"type": "refresh", "tenant_id": "t1", "user_id": "u1", "role": "user"},
+        settings.jwt_secret,
+        algorithm=settings.jwt_algorithm,
+    )
+    with pytest.raises(pyjwt.InvalidTokenError):
+        decode_access_token(token)
+
+
 def test_production_secret_guard(monkeypatch):
-    """production 环境未显式配置 JARVIS_JWT_SECRET 时必须拒绝签发。"""
+    """生产环境未显式配置 JARVIS_JWT_SECRET 时，签发与解码都必须拒绝（fail closed）。"""
     monkeypatch.setenv("JARVIS_ENVIRONMENT", "production")
     monkeypatch.delenv("JARVIS_JWT_SECRET", raising=False)
     get_settings.cache_clear()
     try:
-        assert Settings(_env_file=None).environment == "production"
-        assert Settings(_env_file=None).jwt_secret == "change-me-in-production-please"
+        settings = Settings(_env_file=None)
+        assert settings.environment == "production"
+        assert settings.jwt_secret == settings.model_fields["jwt_secret"].default
 
         with pytest.raises(RuntimeError, match="JARVIS_JWT_SECRET"):
             create_access_token(tenant_id="t1", user_id="u1", role="admin")
+
+        # 默认密钥是公开已知的：即使令牌是用它合法签发的，解码也必须在守卫处失败关闭
+        forged = pyjwt.encode(
+            {"type": "access", "tenant_id": "t1", "user_id": "u1", "role": "admin"},
+            settings.jwt_secret,
+            algorithm=settings.jwt_algorithm,
+        )
+        with pytest.raises(RuntimeError, match="JARVIS_JWT_SECRET"):
+            decode_access_token(forged)
 
         monkeypatch.setenv("JARVIS_JWT_SECRET", "prod-secret-not-default")
         get_settings.cache_clear()
         token = create_access_token(tenant_id="t1", user_id="u1", role="admin")
         assert decode_access_token(token)["user_id"] == "u1"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_production_empty_secret_guard(monkeypatch):
+    """生产环境密钥为空串同样必须拒绝签发。"""
+    monkeypatch.setenv("JARVIS_ENVIRONMENT", "production")
+    monkeypatch.setenv("JARVIS_JWT_SECRET", "")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="JARVIS_JWT_SECRET"):
+            create_access_token(tenant_id="t1", user_id="u1", role="admin")
     finally:
         get_settings.cache_clear()

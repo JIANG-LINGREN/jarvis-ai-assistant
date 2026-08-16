@@ -3,12 +3,18 @@ import GlassPanel from '../common/GlassPanel'
 import NeonButton from '../common/NeonButton'
 import MessageBubble from './MessageBubble'
 import VoiceButton from '../voice/VoiceButton'
+import { useVoiceReply } from '../voice/useVoiceReply'
 import { useChatStore } from '../../stores/chat'
 
 export default function ChatPanel() {
   const { messages, streaming, send, initSession } = useChatStore()
   const [input, setInput] = useState('')
+  const [voiceReply, setVoiceReply] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')?.content
+  // 流式期间 streaming=true → enabled=false 不播报；done 后 streaming=false 播报最终文本
+  useVoiceReply(voiceReply && !streaming, lastAssistant)
 
   // C1: 稳定引用（setInput 恒定），防止 VoiceButton 的 [transcript, onResult] effect
   // 因内联箭头每次重渲染都换新引用而反复回注陈旧 transcript（语音使用后键盘输入失效）
@@ -43,6 +49,13 @@ export default function ChatPanel() {
         {messages.map((m) => (
           <MessageBubble key={m.id} message={m} />
         ))}
+      </div>
+      <div className="flex items-center justify-between border-t border-jarvis-cyan/20 px-3 py-1">
+        <label className="flex items-center gap-1 text-[10px] text-slate-400">
+          <input type="checkbox" checked={voiceReply} onChange={(e) => setVoiceReply(e.target.checked)} className="accent-cyan-400" />
+          回复语音播报
+        </label>
+        <span className="text-[10px] text-slate-500">降级说明：浏览器不支持语音时自动隐藏麦克风</span>
       </div>
       <div className="flex items-center gap-2 border-t border-jarvis-cyan/20 p-3">
         <VoiceButton onResult={onResult} />

@@ -143,12 +143,22 @@ class ChatService:
                         "tool": {"name": spec.name, "status": "done", "result": result},
                     }
                 except Exception as exc:  # noqa: BLE001
+                    # 工具异常按 chat/router.py 的二分类契约下发（M6-5 回归）：
+                    # - ValueError：业务参数校验失败（calculator/demo_sales_query 的
+                    #   输入校验），消息对 LLM 自纠有用且不涉内部细节 → 透出。
+                    # - 其余（DB/IntegrityError 等）：完整栈只进日志（exc_info），
+                    #   SSE tool.error 与 LLM 回填一律用通用文案，绝不泄漏 str(exc)。
+                    if isinstance(exc, ValueError):
+                        user_message = str(exc)
+                    else:
+                        log.error("tool.run_failed", tool=spec.name, exc_info=exc)
+                        user_message = f"工具「{spec.name}」执行失败，请稍后重试"
                     messages.append({
-                        "role": "tool", "tool_call_id": call["id"], "content": f"tool error: {exc}",
+                        "role": "tool", "tool_call_id": call["id"], "content": f"tool error: {user_message}",
                     })
                     yield {
                         "type": "tool",
-                        "tool": {"name": spec.name, "status": "error", "message": str(exc)},
+                        "tool": {"name": spec.name, "status": "error", "message": user_message},
                     }
 
         # 输出审查（§8.2）：命中则丢弃原文，持久化并下发兜底回复

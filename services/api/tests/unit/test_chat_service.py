@@ -2,12 +2,14 @@ from datetime import UTC, datetime
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 from app.core.tenant import TenantContext
 from app.modules.admin.models import AuditLog
 from app.modules.chat.models import ChatMessage, ChatSession
 from app.modules.chat.providers import LLMStreamEvent, ToolCall
 from app.modules.chat.service import ChatService
+from app.modules.tools.registry import TOOLS
 
 _REDACTED_OUTPUT = "（回复内容已被安全策略拦截。）"
 
@@ -335,11 +337,60 @@ async def test_stream_reply_tool_error_emits_error_event_and_fallback_text():
         ["running", "error"] * 4
     )
     assert tool_events[1]["tool"]["name"] == "calculator"
+    # ValueError（业务参数校验）按契约透出原始消息，供 LLM 自纠
     assert "expression required" in tool_events[1]["tool"]["message"]
     done = next(ev for ev in events if ev["type"] == "done")
     assert done["content"] == "（未获得有效回复，请检查 LLM 配置。）"
     assistant = [m for m in session.messages if m.role == "assistant"][0]
     assert assistant.content == "（未获得有效回复，请检查 LLM 配置。）"
+
+
+class DbErrorToolProvider(RecordingProvider):
+    """请求 calculator 但 handler 被替换为抛 DB 级异常（IntegrityError）。"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.round_messages: list[list[dict]] = []
+
+    async def chat_stream(self, messages, tools):
+        self.round_messages.append(list(messages))
+        yield LLMStreamEvent(
+            kind="tool_call",
+            tool_call=ToolCall(id="call_1", name="calculator", arguments={"expression": "1+1"}),
+        )
+        yield LLMStreamEvent(kind="done", usage=self.usage)
+
+
+async def _db_boom(session, ctx, arguments):
+    raise IntegrityError(
+        "INSERT INTO demo_sales ...", {},
+        Exception("duplicate key value violates unique constraint: demo_sales_pkey"),
+    )
+
+
+async def test_stream_reply_tool_db_error_does_not_leak_details(monkeypatch):
+    """M6-5 回归：DB/IntegrityError 等内部异常不得泄漏 str(exc)——
+    SSE tool.error 消息与 LLM 回填均为通用文案（同 chat/router.py 二分类契约），
+    完整异常只进日志。"""
+    monkeypatch.setattr(TOOLS["calculator"], "handler", _db_boom)
+    session = FakeSession()
+    provider = DbErrorToolProvider()
+    service = ChatService(provider=provider)
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "帮我查数据")]
+
+    tool_errors = [ev for ev in events if ev["type"] == "tool" and ev["tool"]["status"] == "error"]
+    # 每轮失败后 LLM 继续请求 → 打满 4 轮上限
+    assert len(tool_errors) == 4
+    for ev in tool_errors:
+        assert "duplicate key value" not in ev["tool"]["message"]
+        assert ev["tool"]["message"] == "工具「calculator」执行失败，请稍后重试"
+    # LLM 上下文回填同为通用文案，不携带内部异常文本。
+    # 末轮快照含前 3 轮的回填（第 4 轮结果在末轮 chat_stream 之后追加）。
+    tool_msgs = [m for m in provider.round_messages[-1] if m["role"] == "tool"]
+    assert len(tool_msgs) == 3
+    assert all("duplicate key value" not in m["content"] for m in tool_msgs)
+    assert all(m["content"] == "tool error: 工具「calculator」执行失败，请稍后重试" for m in tool_msgs)
 
 
 class LoopToolProvider(RecordingProvider):

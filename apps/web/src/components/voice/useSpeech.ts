@@ -36,6 +36,9 @@ export function useSpeech(locale: string): SpeechApi {
   const supported = typeof window !== 'undefined' && !!getRecognitionCtor()
 
   const start = useCallback(() => {
+    // I1: every start opens a fresh, discrete utterance segment (continuous=false);
+    // reset the accumulated transcript so results never splice across sessions.
+    setTranscript('')
     const Ctor = getRecognitionCtor()
     if (!Ctor) return
     const rec = new Ctor()
@@ -53,16 +56,27 @@ export function useSpeech(locale: string): SpeechApi {
     rec.onerror = () => { setListening(false); recRef.current = null }
     recRef.current = rec
     setListening(true)
-    rec.start()
+    try {
+      rec.start()
+    } catch {
+      // I3: some engines throw (e.g. InvalidStateError) if a session is already active;
+      // never let that bubble into consumer handlers.
+      setListening(false)
+      recRef.current = null
+    }
   }, [locale])
 
   const stop = useCallback(() => {
     recRef.current?.stop()
+    // I3: drop the stale instance immediately; a late onend/onerror from it must not
+    // flip a newer session's listening state.
+    recRef.current = null
     setListening(false)
   }, [])
 
   const cancel = useCallback(() => {
     recRef.current?.abort()
+    recRef.current = null
     setListening(false)
     setTranscript('')
   }, [])
@@ -73,10 +87,24 @@ export function useSpeech(locale: string): SpeechApi {
     utterance.lang = lang ?? locale
     utterance.onstart = () => setSpeaking(true)
     utterance.onend = () => setSpeaking(false)
-    window.speechSynthesis.speak(utterance)
+    // I4: engines that fail may emit only onerror (synthesis-failed / not-allowed /
+    // interrupted); leaving speaking=true would pin the UI to "talking".
+    utterance.onerror = () => setSpeaking(false)
+    try {
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      // I4: swallow engine failures instead of throwing into consumers; also clear
+      // speaking so the state stays consistent.
+      setSpeaking(false)
+    }
   }, [locale])
 
-  useEffect(() => () => { window.speechSynthesis?.cancel() }, [])
+  useEffect(() => () => {
+    // I2: abort an in-flight session on unmount so the mic indicator does not stay
+    // lit by an orphaned native recognition.
+    recRef.current?.abort()
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+  }, [])
 
   return { supported, listening, speaking, transcript, start, stop, cancel, speak }
 }

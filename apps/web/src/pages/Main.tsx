@@ -1,3 +1,10 @@
+import HologramStage from '../components/hologram/HologramStage'
+
 export default function Main() {
-  return <div>JARVIS 主界面（M2）</div>
+  return (
+    /* M2-2 临时全屏验证，M2-6 替换为主布局 */
+    <div className="h-screen">
+      <HologramStage />
+    </div>
+  )
 }

@@ -30,6 +30,9 @@ class FakeResult:
     def all(self):
         return self._rows
 
+    def scalar(self):
+        return self._rows[0] if self._rows else 0
+
 
 class FakeSession:
     """内存会话：仅支持 ChatService.stream_reply 用到的查询子集。"""
@@ -66,6 +69,14 @@ class FakeSession:
 
     async def execute(self, stmt):
         from sqlalchemy.sql.expression import BinaryExpression, BooleanClauseList
+
+        # kb 模块查询（documents/document_chunks）在内存会话中视为空表：
+        # has_ready_documents 返回 False，KB 分支跳过（同 M4-2 前占位语义）
+        if any(
+            getattr(f, "name", None) in ("documents", "document_chunks")
+            for f in stmt.get_final_froms()
+        ):
+            return FakeResult([])
 
         where: dict[str, object] = {}
 

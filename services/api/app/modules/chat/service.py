@@ -6,13 +6,19 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import get_logger
 from app.core.tenant import TenantContext
-from app.modules.chat.guards import sanitize_input
+from app.modules.chat.guards import review_output, sanitize_input
 from app.modules.chat.models import ChatMessage, ChatSession
 from app.modules.chat.providers import LLMProvider, get_llm_provider
 from app.modules.chat.sentiment import analyze_sentiment
 from app.modules.kb.retriever import has_ready_documents, hybrid_search
 from app.modules.tools.registry import TOOLS, ToolSpec
+
+log = get_logger(__name__)
+
+# 输出审查命中时的兜底回复（§8.2：LLM 输出 → 输出审查 → SSE）
+_REDACTED_OUTPUT = "（回复内容已被安全策略拦截。）"
 
 
 def _system_prompt(tenant_name: str, tone: str, kb_context: str | None = None) -> str:
@@ -49,8 +55,9 @@ class ChatService:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "session not found")
 
         # 持久化用户消息
-        session.add(ChatMessage(session_id=session_id, tenant_id=ctx.tenant_id,
-                                role="user", content=text, sentiment=sentiment.label))
+        user_msg = ChatMessage(session_id=session_id, tenant_id=ctx.tenant_id,
+                               role="user", content=text, sentiment=sentiment.label)
+        session.add(user_msg)
         await session.flush()
 
         # RAG 检索（kb 模块可能尚未就绪时降级为空）
@@ -63,7 +70,9 @@ class ChatService:
                     f"[{c['document_title']}] {c['snippet']}" for c in citations
                 )
 
-        history = await self._load_history(session, session_id, ctx.tenant_id)
+        history = await self._load_history(
+            session, session_id, ctx.tenant_id, exclude_id=user_msg.id
+        )
         messages = [
             {"role": "system", "content": _system_prompt("北极星科技", sentiment.tone, kb_context)}
         ]
@@ -134,25 +143,41 @@ class ChatService:
                         "tool": {"name": spec.name, "status": "error", "message": str(exc)},
                     }
 
-        # 持久化助手消息
+        # 输出审查（§8.2）：命中则丢弃原文，持久化并下发兜底回复
         final_text = "".join(assistant_parts).strip()
         if not final_text:
             final_text = "（未获得有效回复，请检查 LLM 配置。）"
+        verdict = review_output(final_text)
+        if verdict.flagged:
+            log.warning("output_review.flagged", reason=verdict.reason)
+            final_text = _REDACTED_OUTPUT
+
+        # 持久化助手消息
         session.add(ChatMessage(
             session_id=session_id, tenant_id=ctx.tenant_id, role="assistant",
             content=final_text, citations=citations or None,
             tool_calls=executed or None,
-            tokens_used=(self._last_usage or {}).get("completion_tokens"),
+            tokens_used=(
+                (self._last_usage or {}).get("total_tokens")
+                or (self._last_usage or {}).get("completion_tokens")
+            ),
         ))
         await session.commit()
-        yield {"type": "done", "content": final_text}
+        yield {"type": "done", "content": final_text, "usage": self._last_usage}
 
     async def _load_history(
-        self, session: AsyncSession, session_id: str, tenant_id: str
+        self, session: AsyncSession, session_id: str, tenant_id: str,
+        exclude_id: str | None = None,
     ) -> list[dict[str, str]]:
+        conditions = [
+            ChatMessage.session_id == session_id,
+            ChatMessage.tenant_id == tenant_id,
+        ]
+        if exclude_id:
+            conditions.append(ChatMessage.id != exclude_id)
         result = await session.execute(
             select(ChatMessage)
-            .where(ChatMessage.session_id == session_id, ChatMessage.tenant_id == tenant_id)
+            .where(*conditions)
             .order_by(ChatMessage.created_at)
             .limit(20)
         )

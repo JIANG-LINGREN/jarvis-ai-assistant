@@ -6,11 +6,14 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db import get_db_session
+from app.core.db import async_session_factory, get_db_session
 from app.core.deps import TenantDep
+from app.core.logging import get_logger
 from app.modules.chat.models import ChatMessage, ChatSession
 from app.modules.chat.schemas import MessageOut, SendMessageRequest, SessionOut
 from app.modules.chat.service import ChatService
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -65,22 +68,32 @@ async def list_messages(
 
 @router.post("/sessions/{session_id}/messages")
 async def send_message(
-    session_id: str, body: SendMessageRequest, ctx: TenantDep, session: SessionDep
+    session_id: str, body: SendMessageRequest, ctx: TenantDep
 ) -> StreamingResponse:
     """SSE 流式对话。事件：delta / citations / tool / done / error"""
 
     async def event_stream():
-        try:
-            # 惰性构造：LLM 未配置时在此抛 RuntimeError，转为 SSE error 事件而非 500
-            service = ChatService()
-            async for event in service.stream_reply(session, ctx, session_id, body.content):
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-        except HTTPException as exc:
-            msg = json.dumps({"type": "error", "message": exc.detail}, ensure_ascii=False)
-            yield f"data: {msg}\n\n"
-        except Exception as exc:  # noqa: BLE001
-            msg = json.dumps({"type": "error", "message": f"服务异常: {exc}"}, ensure_ascii=False)
-            yield f"data: {msg}\n\n"
+        # 流专用 session：yield-dependency 的 teardown 发生在 SSE 生成器启动之前，
+        # request-scoped session 只服务 pre-stream 的 auth；生成器自行持有 session，
+        # 断连时经 GeneratorExit 的 async with 正确关闭连接。
+        async with async_session_factory()() as stream_session:
+            try:
+                # 惰性构造：LLM 未配置时在此抛 RuntimeError，转为 SSE error 事件而非 500
+                service = ChatService()
+                async for event in service.stream_reply(
+                    stream_session, ctx, session_id, body.content
+                ):
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            except HTTPException as exc:
+                msg = json.dumps({"type": "error", "message": exc.detail}, ensure_ascii=False)
+                yield f"data: {msg}\n\n"
+            except Exception as exc:  # noqa: BLE001
+                # 完整异常只进日志，SSE 下发通用消息（不泄漏 SQL/provider 细节）
+                log.error("chat.stream_error", exc_info=exc)
+                msg = json.dumps(
+                    {"type": "error", "message": "服务异常，请稍后重试"}, ensure_ascii=False
+                )
+                yield f"data: {msg}\n\n"
 
     return StreamingResponse(
         event_stream(),

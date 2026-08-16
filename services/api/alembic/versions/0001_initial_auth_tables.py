@@ -5,16 +5,17 @@ Revises:
 Create Date: 2026-08-16
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
+
 revision: str = "0001"
-down_revision: Union[str, None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -28,8 +29,8 @@ def upgrade() -> None:
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("name", sa.String(128), nullable=False),
         sa.Column("slug", sa.String(64), nullable=False, unique=True),
-        sa.Column("plan", sa.String(32), server_default="free"),
-        sa.Column("is_active", sa.Boolean(), server_default=sa.true()),
+        sa.Column("plan", sa.String(32), server_default="free", nullable=False),
+        sa.Column("is_active", sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_table(
@@ -40,8 +41,8 @@ def upgrade() -> None:
         sa.Column("password_hash", sa.String(128), nullable=False),
         sa.Column("display_name", sa.String(128), nullable=False),
         sa.Column("role", user_role, nullable=False, server_default="user"),
-        sa.Column("locale", sa.String(16), server_default="zh-CN"),
-        sa.Column("is_active", sa.Boolean(), server_default=sa.true()),
+        sa.Column("locale", sa.String(16), server_default="zh-CN", nullable=False),
+        sa.Column("is_active", sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("tenant_id", "email"),
     )

@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import write_audit
@@ -65,9 +66,15 @@ async def create_user(body: UserCreate, ctx: AdminDep, session: SessionDep) -> d
         display_name=body.display_name, role=body.role,
     )
     session.add(user)
-    await session.flush()
-    await write_audit(session, ctx, "admin.create_user", "user", user.id, {"email": body.email})
-    await session.commit()
+    try:
+        # M-3: check-then-insert 竞态下唯一约束可能抛 IntegrityError（flush 阶段亦然），
+        # 统一收敛为 409，与上方显式预检语义一致
+        await session.flush()
+        await write_audit(session, ctx, "admin.create_user", "user", user.id, {"email": body.email})
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "user exists") from None
     return {"id": user.id, "email": user.email}
 
 
@@ -77,6 +84,9 @@ async def patch_user(user_id: str, body: UserPatch, ctx: AdminDep, session: Sess
     if user is None or user.tenant_id != ctx.tenant_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
     updates = body.model_dump(exclude_none=True)
+    # M-2: 空 body（PATCH {} 或全 null）无实际变更，拒绝并避免空审计
+    if not updates:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "no fields to update")
     # 与 create_user 的 role 白名单校验保持一致
     if "role" in updates and updates["role"] not in VALID_ROLES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid role")
@@ -89,9 +99,9 @@ async def patch_user(user_id: str, body: UserPatch, ctx: AdminDep, session: Sess
 
 @router.get("/logs")
 async def list_logs(ctx: AdminDep, session: SessionDep, action: str | None = None,
-                    limit: int = 100, offset: int = 0) -> list[dict]:
-    # 防御性上限：防止单请求拉全表
-    limit = min(limit, 500)
+                    limit: int = Query(100, ge=0, le=500),
+                    offset: int = Query(0, ge=0)) -> list[dict]:
+    # I-1: Query 约束兜底——负值/超上限由 FastAPI 返回 422，绝不落到 SQL（PG 对负 LIMIT 报错）
     stmt = (
         select(AuditLog)
         .where(AuditLog.tenant_id == ctx.tenant_id)

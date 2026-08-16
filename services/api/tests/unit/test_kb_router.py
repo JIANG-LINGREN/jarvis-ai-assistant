@@ -23,7 +23,8 @@ CTX = TenantContext(tenant_id="t1", user_id="u1", role="admin")
 
 
 class StubSession:
-    """路由测试用最小会话：write_audit 在 admin 模块未落地前是 no-op，只需 commit。"""
+    """路由测试用最小会话：M5-1 后 write_audit 已激活（add+flush 写审计），
+    本会话仅桩接这些调用，测试只断言 commit 次数。"""
 
     def __init__(self):
         self.commits = 0

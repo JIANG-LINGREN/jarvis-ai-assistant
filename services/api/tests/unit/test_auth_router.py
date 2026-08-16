@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.core.db import get_db_session
 from app.core.security import create_access_token, decode_access_token
 from app.main import app
+from app.modules.admin.models import AuditLog
 
 
 @pytest.fixture
@@ -37,9 +38,9 @@ def test_login_returns_token_pair(client):
     body = resp.json()
     assert body["token_type"] == "bearer"
     assert decode_access_token(body["access_token"])["tenant_id"] == "t1"
-    # M5-1 起 write_audit 生效：login 落 refresh token + audit log 各一条
-    assert len(fake.added) == 2
-    assert any(type(obj).__name__ == "AuditLog" for obj in fake.added)
+    # M5-1 起 write_audit 生效：login 落 refresh token + audit log 各一条；
+    # 按类型计数而非精确总数，避免后续埋点新增破坏断言（M-7）
+    assert sum(1 for o in fake.added if isinstance(o, AuditLog)) == 1
 
 
 def test_login_wrong_password_returns_401(client):

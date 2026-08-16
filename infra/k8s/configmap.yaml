@@ -5,7 +5,6 @@ metadata:
   namespace: jarvis
 data:
   JARVIS_ENVIRONMENT: "production"
-  JARVIS_DATABASE_URL: "postgresql+asyncpg://jarvis:$(POSTGRES_PASSWORD)@postgres:5432/jarvis"
   JARVIS_REDIS_URL: "redis://redis:6379/0"
   JARVIS_LLM_BASE_URL: ""
   JARVIS_LLM_MODEL: "deepseek-chat"

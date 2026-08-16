@@ -90,3 +90,39 @@ def test_production_empty_secret_guard(monkeypatch):
             create_access_token(tenant_id="t1", user_id="u1", role="admin")
     finally:
         get_settings.cache_clear()
+
+
+def test_production_placeholder_secret_guard(monkeypatch):
+    """生产环境使用占位符密钥（please-change-me- / replace-with- 前缀，非默认值）
+    同样必须拒绝签发——占位符公开已知，与默认值等效。"""
+    for placeholder in (
+        "please-change-me-something-else",
+        "replace-with-strong-secret",
+        "change-me-in-production-please-2",
+    ):
+        monkeypatch.setenv("JARVIS_ENVIRONMENT", "production")
+        monkeypatch.setenv("JARVIS_JWT_SECRET", placeholder)
+        get_settings.cache_clear()
+        try:
+            with pytest.raises(RuntimeError, match="JARVIS_JWT_SECRET"):
+                create_access_token(tenant_id="t1", user_id="u1", role="admin")
+        finally:
+            get_settings.cache_clear()
+
+
+def test_production_placeholder_secret_decode_guard(monkeypatch):
+    """占位符密钥签发的令牌在解码时同样必须在守卫处失败关闭。"""
+    monkeypatch.setenv("JARVIS_ENVIRONMENT", "production")
+    monkeypatch.setenv("JARVIS_JWT_SECRET", "please-change-me-9f3f2d")
+    get_settings.cache_clear()
+    try:
+        settings = Settings(_env_file=None)
+        forged = pyjwt.encode(
+            {"type": "access", "tenant_id": "t1", "user_id": "u1", "role": "admin"},
+            settings.jwt_secret,
+            algorithm=settings.jwt_algorithm,
+        )
+        with pytest.raises(RuntimeError, match="JARVIS_JWT_SECRET"):
+            decode_access_token(forged)
+    finally:
+        get_settings.cache_clear()

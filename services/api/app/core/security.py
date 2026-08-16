@@ -7,16 +7,22 @@ import jwt as pyjwt
 from app.core.config import Settings, get_settings
 
 
+_PLACEHOLDER_PREFIXES = ("change-me-", "please-change-me-", "replace-with-")
+
+
 def _guard_production_secret(settings: Settings) -> None:
     """生产环境必须显式配置 JWT 密钥，否则签发与解码一律拒绝（fail closed）。
 
-    默认密钥是公开已知的，任何仍在使用它的请求都必须被拦截。
+    默认密钥与占位符都是公开已知的，任何仍在使用它们的请求都必须被拦截。
     """
-    if settings.environment == "production" and (
-        not settings.jwt_secret
-        or settings.jwt_secret == settings.model_fields["jwt_secret"].default
-    ):
-        raise RuntimeError("production environment requires explicit JARVIS_JWT_SECRET")
+    if settings.environment == "production":
+        secret = settings.jwt_secret
+        if (
+            not secret
+            or secret == settings.model_fields["jwt_secret"].default
+            or secret.startswith(_PLACEHOLDER_PREFIXES)
+        ):
+            raise RuntimeError("production environment requires explicit JARVIS_JWT_SECRET")
 
 
 def hash_password(plain: str) -> str:

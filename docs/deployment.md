@@ -120,27 +120,31 @@ Prometheus 每 15 秒抓取 API 的 `/metrics`（容器网络内 `api:8000`）�
 
 ### 5.1 生产参考（docker compose）
 
-生产参考清单位于 `infra/compose/docker-compose.prod.yml`（Caddy 自动 HTTPS + 资源限制 + 备份提示）。流程：
+生产参考清单位于 `infra/compose/docker-compose.prod.yml`（Caddy 自动 HTTPS 反向代理，TLS 证书自动申请/续期）。流程：
 
-1. 复制 `cp .env.example .env`（compose 模式读取根目录 `.env`；按 §2.2 本地进程方式运行时 `.env` 须位于 `services/api/`），填写真实值（`JARVIS_JWT_SECRET` 改为强随机值、LLM/嵌入 Key、数据库凭据）；
+1. 复制 `cp .env.example .env`（compose 模式读取根目录 `.env`；按 §2.2 本地进程方式运行时 `.env` 须位于 `services/api/`），填写真实值（`JARVIS_JWT_SECRET` 改为强随机值、LLM/嵌入 Key、数据库凭据）；**`POSTGRES_PASSWORD` 与 `JARVIS_DOMAIN` 为生产必填键**（compose 插值硬性要求，缺失时启动直接报错）；
 2. 启动：
 
 ```bash
-docker compose -f infra/compose/docker-compose.prod.yml up -d
+docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d
 ```
 
 3. Caddy 自动申请/续期 TLS 证书，通过 443 提供 HTTPS；所有数据卷与备份目录按该清单落盘。
 
+> **注**：经反代（Caddy/Ingress）后按 IP 的限流依赖 X-Forwarded-For 信任配置（uvicorn 的 `--proxy-headers --forwarded-allow-ips`），当前参考清单未配置该信任，生产部署需按网络拓扑评估后补配。
+
 ### 5.2 Kubernetes 参考清单
 
-`infra/k8s/` 提供参考清单（namespace / secret / configmap / api / web / ingress / hpa），按依赖顺序应用：
+`infra/k8s/` 提供参考清单（namespace / secret / configmap / api-deployment / api-service / web-deployment / web-service / ingress / hpa），按依赖顺序应用：
 
 ```bash
 kubectl apply -f infra/k8s/namespace.yaml
 kubectl apply -f infra/k8s/secret.yaml
 kubectl apply -f infra/k8s/configmap.yaml
-kubectl apply -f infra/k8s/api.yaml
-kubectl apply -f infra/k8s/web.yaml
+kubectl apply -f infra/k8s/api-deployment.yaml
+kubectl apply -f infra/k8s/api-service.yaml
+kubectl apply -f infra/k8s/web-deployment.yaml
+kubectl apply -f infra/k8s/web-service.yaml
 kubectl apply -f infra/k8s/ingress.yaml
 kubectl apply -f infra/k8s/hpa.yaml
 ```
@@ -148,7 +152,8 @@ kubectl apply -f infra/k8s/hpa.yaml
 密钥处理（重要）：
 
 - `infra/k8s/secret.example.yaml` 是模板，**复制为 `secret.yaml` 后填入真实值**；
-- `secret.yaml` **绝不提交**（当前仓库 .gitignore 未覆盖该路径，请在提交前自行加入忽略规则）。
+- `secret.yaml` **绝不提交**（仓库 .gitignore 已覆盖该路径，本地文件不会被纳入版本控制）；
+- `infra/k8s/ingress.yaml` 的 `host` 为 `example.com` 占位，需替换为真实域名；TLS 证书需配合 cert-manager 等方案（参考清单不含证书管理）。
 
 ## 6. 数据库迁移
 

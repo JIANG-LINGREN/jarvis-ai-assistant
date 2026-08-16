@@ -14,10 +14,17 @@ spec:
       containers:
         - name: api
           image: jarvis-api:latest
+          command: ["sh", "-c", "alembic upgrade head && python scripts/seed.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4"]
           ports: [{ containerPort: 8000 }]
           envFrom:
             - configMapRef: { name: jarvis-api-config }
             - secretRef: { name: jarvis-api-secret }
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: jarvis-api-secret, key: POSTGRES_PASSWORD }
+            - name: JARVIS_DATABASE_URL
+              value: "postgresql+asyncpg://jarvis:$(POSTGRES_PASSWORD)@postgres:5432/jarvis"
           readinessProbe:
             httpGet: { path: /readyz, port: 8000 }
             initialDelaySeconds: 5

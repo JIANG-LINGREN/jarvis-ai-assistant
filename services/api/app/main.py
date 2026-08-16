@@ -37,10 +37,20 @@ app.add_middleware(
 @app.middleware("http")
 async def metrics_middleware(request: Request, call_next):
     start = time.perf_counter()
-    response = await call_next(request)
-    REQUEST_COUNT.labels(request.method, request.url.path).inc()
-    REQUEST_LATENCY.labels(request.method, request.url.path).observe(time.perf_counter() - start)
-    return response
+    try:
+        response = await call_next(request)
+    except BaseException:
+        REQUEST_COUNT.labels(request.method, request.url.path).inc()
+        REQUEST_LATENCY.labels(request.method, request.url.path).observe(
+            time.perf_counter() - start
+        )
+        raise
+    else:
+        REQUEST_COUNT.labels(request.method, request.url.path).inc()
+        REQUEST_LATENCY.labels(request.method, request.url.path).observe(
+            time.perf_counter() - start
+        )
+        return response
 
 
 @app.get("/healthz")

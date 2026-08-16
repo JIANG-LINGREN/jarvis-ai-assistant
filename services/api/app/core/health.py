@@ -1,7 +1,10 @@
 from sqlalchemy import text
 
 from app.core.db import get_engine
+from app.core.logging import get_logger
 from app.core.redis import get_redis
+
+log = get_logger("health")
 
 
 async def check_dependencies() -> dict:
@@ -12,10 +15,10 @@ async def check_dependencies() -> dict:
             await conn.execute(text("SELECT 1"))
         result["database"] = True
     except Exception:
-        pass
+        log.warning("dependency check failed: database", exc_info=True)
     try:
         await get_redis().ping()
         result["redis"] = True
     except Exception:
-        pass
+        log.warning("dependency check failed: redis", exc_info=True)
     return result

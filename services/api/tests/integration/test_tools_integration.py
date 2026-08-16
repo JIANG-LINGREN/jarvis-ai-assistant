@@ -130,6 +130,73 @@ async def test_demo_sales_query_invalid_month():
             await demo_sales_query(s, CTX, {"month": 7})
 
 
+async def test_demo_sales_query_truncated_flag():
+    """>50 行时 truncated=True：summary 全量、rows 预览 50 行（I1 回归保护）。"""
+    async with async_session_factory()() as s:
+        products = ["智能音箱", "智能手环", "智慧屏", "数据管道"]
+        regions = ["华东", "华南", "华北", "东北", "西北"]
+        s.add_all([
+            DemoSale(
+                tenant_id=CTX.tenant_id, month=month, product=product, region=region,
+                units=10, revenue=1000,
+            )
+            for month in (1, 2, 3)
+            for product in products
+            for region in regions
+        ])
+        await s.commit()
+        result = await demo_sales_query(s, CTX, {})
+        assert result["truncated"] is True
+        assert result["summary"]["count"] == 60
+        assert result["summary"]["total_revenue"] == 60000
+        assert result["summary"]["total_units"] == 600
+        assert len(result["rows"]) == 50
+
+
+async def test_demo_sales_query_combined_filters():
+    async with async_session_factory()() as s:
+        s.add_all([
+            DemoSale(
+                tenant_id=CTX.tenant_id, month=1, product="智能音箱", region="华东",
+                units=10, revenue=1000,
+            ),
+            DemoSale(
+                tenant_id=CTX.tenant_id, month=1, product="智能手环", region="华东",
+                units=20, revenue=2000,
+            ),
+            DemoSale(
+                tenant_id=CTX.tenant_id, month=2, product="智能音箱", region="华南",
+                units=30, revenue=3000,
+            ),
+            DemoSale(
+                tenant_id=CTX.tenant_id, month=2, product="智能音箱", region="华东",
+                units=40, revenue=4000,
+            ),
+        ])
+        await s.commit()
+        result = await demo_sales_query(s, CTX, {"product": "智能音箱", "region": "华东"})
+        assert result["summary"]["count"] == 2
+        assert result["summary"]["total_revenue"] == 5000
+        assert result["truncated"] is False
+        assert all(r["product"] == "智能音箱" and r["region"] == "华东" for r in result["rows"])
+
+
+async def test_demo_sales_query_empty_result():
+    """合法 month 但无匹配数据：count=0、rows=[]、truncated=False。"""
+    async with async_session_factory()() as s:
+        s.add(DemoSale(
+            tenant_id=CTX.tenant_id, month=1, product="智能音箱", region="华东",
+            units=10, revenue=1000,
+        ))
+        await s.commit()
+        result = await demo_sales_query(s, CTX, {"month": 6})
+        assert result["summary"]["count"] == 0
+        assert result["summary"]["total_revenue"] == 0
+        assert result["summary"]["total_units"] == 0
+        assert result["rows"] == []
+        assert result["truncated"] is False
+
+
 async def test_demo_sales_query_tenant_isolation():
     async with async_session_factory()() as s:
         s.add(DemoSale(

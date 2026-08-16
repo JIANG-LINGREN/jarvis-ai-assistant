@@ -7,6 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.tenant import TenantContext
 from app.modules.tools.models import OutboxEmail
 
+# rows 只返回前 50 行作为预览；summary 聚合基于全量行。
+# 超出上限时 truncated=True，避免「count 与可见行数不可调和」的歧义。
+_MAX_ROWS = 50
+
 
 async def get_time(session: AsyncSession, ctx: TenantContext, args: dict) -> dict:
     return {"datetime": datetime.now(UTC).isoformat()}
@@ -50,7 +54,11 @@ async def send_email(session: AsyncSession, ctx: TenantContext, args: dict) -> d
 
 
 async def demo_sales_query(session: AsyncSession, ctx: TenantContext, args: dict) -> dict:
-    """查询演示销售数据（demo_sales 表）：按月/产品/区域过滤，返回聚合汇总。"""
+    """查询演示销售数据（demo_sales 表）：按月/产品/区域过滤。
+
+    summary 聚合基于全量匹配行（不受 _MAX_ROWS 影响）；rows 是前 50 行预览，
+    truncated 标记是否截断。同月内多行无稳定排序，预览行序仅供展示。
+    """
     from app.modules.tools.models import DemoSale
 
     stmt = select(DemoSale).where(DemoSale.tenant_id == ctx.tenant_id)
@@ -76,10 +84,11 @@ async def demo_sales_query(session: AsyncSession, ctx: TenantContext, args: dict
         for r in result.scalars().all()
     ]
     return {
-        "rows": rows[:50],
+        "rows": rows[:_MAX_ROWS],
         "summary": {
             "total_revenue": sum(r["revenue"] for r in rows),
             "total_units": sum(r["units"] for r in rows),
             "count": len(rows),
         },
+        "truncated": len(rows) > _MAX_ROWS,
     }

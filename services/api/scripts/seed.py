@@ -1,6 +1,7 @@
 """种子数据：演示租户 + 三角色用户 + 销售数据 + 知识库文档。全部幂等。
 
-- 租户/用户：acme 已存在则跳过；销售数据与 KB 文档按行数/文档数判空，重复跑不重复插入。
+- 租户/用户：acme 已存在则跳过；销售数据按行数判空；KB 文档按 filename 逐篇判存
+  （仅补缺失篇，避免「第 N 篇失败后整体跳过导致永久缺失」）。
 - 销售数据由 sales_rows() 确定性展开（6 个月 × 4 产品 × 3 区域），KB 文档为 3 篇中文演示文档。
 """
 import asyncio
@@ -107,19 +108,28 @@ async def main() -> None:
             await s.commit()
             print(f"seed: {len(sales_rows())} demo_sales rows")
 
-        # 知识库文档（幂等：该租户无文档才入库；ingest_document 内部已 commit）
-        doc_count = (await s.execute(
-            select(func.count()).select_from(Document).where(Document.tenant_id == tenant.id)
-        )).scalar()
-        if doc_count == 0:
-            from app.core.tenant import TenantContext  # noqa: E402
-            admin_id = (await s.execute(
-                select(User.id).where(User.tenant_id == tenant.id, User.email == "admin@acme.com")
-            )).scalar_one()
-            ctx = TenantContext(tenant_id=tenant.id, user_id=admin_id, role="admin")
+        # 知识库文档（幂等：按 filename 逐篇判存，只补缺失篇；ingest_document 内部已 commit）
+        from app.core.tenant import TenantContext  # noqa: E402
+        admin_id = (await s.execute(
+            select(User.id).where(User.tenant_id == tenant.id, User.email == "admin@acme.com")
+        )).scalar_one()
+        ctx = TenantContext(tenant_id=tenant.id, user_id=admin_id, role="admin")
+        missing = []
+        for filename, _content in DEMO_DOCS:
+            doc_exists = (await s.execute(
+                select(func.count()).select_from(Document).where(
+                    Document.tenant_id == tenant.id, Document.filename == filename
+                )
+            )).scalar()
+            if doc_exists == 0:
+                missing.append(filename)
+        if missing:
             for filename, content in DEMO_DOCS:
-                await ingest_document(s, ctx, filename, content, "text/markdown")
-            print(f"seed: {len(DEMO_DOCS)} KB documents")
+                if filename in missing:
+                    await ingest_document(s, ctx, filename, content, "text/markdown")
+            print(f"seed: {len(missing)} KB documents")
+        else:
+            print("seed: KB documents already present")
         print("seed: done")
 
 

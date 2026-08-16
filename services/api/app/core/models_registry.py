@@ -1,3 +1,4 @@
 """集中 import 全部模型，保证 Base.metadata 完整（Alembic autogenerate 用）。"""
 from app.core.db import Base  # noqa: F401
 from app.modules.auth.models import RefreshToken, Tenant, User  # noqa: F401
+from app.modules.chat.models import ChatMessage, ChatSession  # noqa: F401

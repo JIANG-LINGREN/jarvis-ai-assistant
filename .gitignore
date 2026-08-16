@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+.venv/
+venv/
+
+# Build outputs
+dist/
+build/
+*.egg-info/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+*.suo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Superpowers brainstorm artifacts
+.superpowers/
+
+# Docker volumes (host dirs if bind-mounted)
+pgdata/
+redisdata/

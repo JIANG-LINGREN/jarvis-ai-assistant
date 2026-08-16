@@ -32,7 +32,7 @@ services:
       JARVIS_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-jarvis}
       JARVIS_REDIS_URL: redis://redis:6379/0
       JARVIS_ENVIRONMENT: production
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4"
+    command: sh -c "alembic upgrade head && python scripts/seed.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4"
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

@@ -133,6 +133,8 @@ docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d
 
 > **注**：经反代（Caddy/Ingress）后按 IP 的限流依赖 X-Forwarded-For 信任配置（uvicorn 的 `--proxy-headers --forwarded-allow-ips`），当前参考清单未配置该信任，生产部署需按网络拓扑评估后补配。
 
+> **注**：seed 会自动创建演示账号 `admin@acme.com` / `Admin@123`，正式启用前请在管理控制台修改该账号口令。
+
 ### 5.2 Kubernetes 参考清单
 
 `infra/k8s/` 提供参考清单（namespace / secret / configmap / api-deployment / api-service / web-deployment / web-service / ingress / hpa），按依赖顺序应用：

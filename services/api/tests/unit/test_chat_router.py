@@ -70,6 +70,8 @@ def test_send_message_429_when_rate_limited(make_client, fake_redis, monkeypatch
     )
     assert resp2.status_code == 429
     assert resp2.json()["detail"] == "对话过于频繁，请稍后再试"
+    # 429 必须携带 Retry-After（与 login 限流一致，客户端据此展示重试等待）
+    assert resp2.headers.get("Retry-After") == "60"
 
 
 def test_send_message_cross_tenant_404_before_provider(make_client, fake_redis):

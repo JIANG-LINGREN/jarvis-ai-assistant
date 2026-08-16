@@ -61,3 +61,70 @@ describe('streamChat SSE parsing', () => {
     expect(seen).toEqual(['delta:你好，贾维斯'])
   })
 })
+
+describe('streamChat access token refresh on 401', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+
+  it('401 → 续期成功 → 携带新 token 重放一次并正常消费事件流', async () => {
+    const dispatched: Event[] = []
+    vi.spyOn(window, 'dispatchEvent').mockImplementation((e) => { dispatched.push(e); return true })
+    localStorage.setItem('jarvis_access', 'stale-token')
+    localStorage.setItem('jarvis_refresh', 'fresh-refresh')
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/auth/refresh')) {
+        return new Response(JSON.stringify({
+          access_token: 'new-access', refresh_token: 'new-refresh',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return streamResponse(['data: {"type":"delta","content":"续"}\n\n', 'data: {"type":"done","content":"续"}\n\n'])
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    // 第一次 /messages POST 过期 401 → 触发续期
+    fetchMock.mockImplementationOnce(async () => new Response('expired', { status: 401 }))
+
+    const seen: string[] = []
+    await streamChat('s1', 'hi', (ev) => seen.push(`${ev.type}:${ev.content}`))
+    expect(seen).toEqual(['delta:续', 'done:续'])
+    expect(localStorage.getItem('jarvis_access')).toBe('new-access')
+    // 重放请求携带新 access token
+    const replay = fetchMock.mock.calls.at(-1)
+    expect(String(replay?.[0])).toContain('/messages')
+    expect(replay?.[1]?.headers).toMatchObject({ Authorization: 'Bearer new-access' })
+    // 续期成功路径不得广播 logout
+    expect(dispatched.some((e) => e.type === 'jarvis:logout')).toBe(false)
+  })
+
+  it('401 → 续期失败（无 refresh token）→ 广播 jarvis:logout 并抛「登录已过期」', async () => {
+    const dispatched: Event[] = []
+    vi.spyOn(window, 'dispatchEvent').mockImplementation((e) => { dispatched.push(e); return true })
+    localStorage.removeItem('jarvis_access')
+    localStorage.removeItem('jarvis_refresh')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('expired', { status: 401 })))
+
+    await expect(streamChat('s1', 'hi', () => {})).rejects.toThrow('登录已过期')
+    expect(dispatched.some((e) => e.type === 'jarvis:logout')).toBe(true)
+  })
+
+  it('401 → 续期成功但重放仍 401 → 广播 jarvis:logout 并抛「登录已过期」', async () => {
+    const dispatched: Event[] = []
+    vi.spyOn(window, 'dispatchEvent').mockImplementation((e) => { dispatched.push(e); return true })
+    localStorage.setItem('jarvis_access', 'stale-token')
+    localStorage.setItem('jarvis_refresh', 'fresh-refresh')
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/auth/refresh')) {
+        return new Response(JSON.stringify({
+          access_token: 'x', refresh_token: 'y',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response('expired', { status: 401 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(streamChat('s1', 'hi', () => {})).rejects.toThrow('登录已过期')
+    expect(dispatched.some((e) => e.type === 'jarvis:logout')).toBe(true)
+  })
+})

@@ -1,3 +1,5 @@
+import { refreshAccessToken } from './client'
+
 export interface SSEEventData {
   type: 'delta' | 'citations' | 'tool' | 'done' | 'error'
   content?: string
@@ -5,6 +7,25 @@ export interface SSEEventData {
   tool?: { name: string; status: string; result?: unknown; message?: string }
   usage?: { prompt_tokens?: number; completion_tokens?: number }
   message?: string
+}
+
+/** POST 对话消息，返回原始响应（调用方负责状态检查/401 重放）。请求体为
+ * JSON 字符串、可安全缓存重放——这是 401 续期后重放一次的前提。 */
+async function postMessage(
+  sessionId: string,
+  content: string,
+  token: string | null,
+  signal?: AbortSignal,
+): Promise<Response> {
+  return fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ content }),
+    signal,
+  })
 }
 
 /** POST 对话并消费 SSE 流 */
@@ -15,15 +36,22 @@ export async function streamChat(
   signal?: AbortSignal,
 ): Promise<void> {
   const token = localStorage.getItem('jarvis_access')
-  const res = await fetch(`/api/v1/chat/sessions/${sessionId}/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ content }),
-    signal,
-  })
+  let res = await postMessage(sessionId, content, token, signal)
+  if (res.status === 401) {
+    // 与 REST 客户端同一续期契约（client.ts refreshAccessToken 带单飞守卫）：
+    // 闲置超 15 分钟后 access token 过期 → 先续期，成功则携带新 token 重放
+    // 一次 POST；续期失败或重放仍 401 → 会话失效，广播 logout 并抛中文文案
+    // （与 client.ts 的「登录已过期」行为一致）。
+    const refreshed = await refreshAccessToken()
+    if (refreshed) {
+      const fresh = localStorage.getItem('jarvis_access')
+      res = await postMessage(sessionId, content, fresh, signal)
+    }
+    if (!refreshed || res.status === 401) {
+      window.dispatchEvent(new Event('jarvis:logout'))
+      throw new Error('登录已过期')
+    }
+  }
   if (!res.ok || !res.body) throw new Error(`对话请求失败 (${res.status})`)
   const reader = res.body.getReader()
   const decoder = new TextDecoder()

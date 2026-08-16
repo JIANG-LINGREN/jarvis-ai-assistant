@@ -1,3 +1,5 @@
+// 令牌存 localStorage（可被 XSS 读取，CSP 缓解）而非 httpOnly cookie：
+// 无 CSRF 面（Bearer header ≠ cookie），换取简单的前后端契约；生产阶段可迁移。
 const BASE = '/api/v1'
 
 export class ApiError extends Error {
@@ -19,12 +21,25 @@ async function request<T>(path: string, options: RequestInit = {}, retried = fal
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new ApiError(res.status, (body as { detail?: string }).detail ?? `请求失败 (${res.status})`)
+    const detail = (body as { detail?: unknown }).detail
+    const message =
+      typeof detail === 'string' ? detail :
+      Array.isArray(detail) ? detail.map((d) => (d as { msg?: string }).msg ?? '').filter(Boolean).join('；') :
+      `请求失败 (${res.status})`
+    throw new ApiError(res.status, message)
   }
   return res.json() as Promise<T>
 }
 
-export async function refreshAccessToken(): Promise<boolean> {
+let refreshInflight: Promise<boolean> | null = null
+
+export function refreshAccessToken(): Promise<boolean> {
+  if (refreshInflight) return refreshInflight
+  refreshInflight = doRefresh().finally(() => { refreshInflight = null })
+  return refreshInflight
+}
+
+async function doRefresh(): Promise<boolean> {
   const refresh = localStorage.getItem('jarvis_refresh')
   if (!refresh) return false
   try {

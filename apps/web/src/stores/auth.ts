@@ -41,3 +41,8 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 }))
+
+// API 客户端在刷新令牌失败时派发 jarvis:logout（401 且无法续期），此处兜底清空本地状态。
+if (typeof window !== 'undefined') {
+  window.addEventListener('jarvis:logout', () => useAuthStore.getState().logout())
+}

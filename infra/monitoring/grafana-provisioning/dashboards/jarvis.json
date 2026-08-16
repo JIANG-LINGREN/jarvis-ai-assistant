@@ -1,0 +1,33 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "graphTooltip": 0,
+  "panels": [
+    {
+      "type": "timeseries", "title": "HTTP 延迟 P95",
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(jarvis_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p95" }],
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+    },
+    {
+      "type": "timeseries", "title": "LLM 调用速率",
+      "targets": [{ "expr": "rate(jarvis_llm_calls_total[5m])", "legendFormat": "calls/s" }],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+    },
+    {
+      "type": "stat", "title": "Token 总量",
+      "targets": [{ "expr": "sum(increase(jarvis_llm_tokens_total[7d]))", "legendFormat": "tokens" }],
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 }
+    },
+    {
+      "type": "stat", "title": "错误总数",
+      "targets": [{ "expr": "sum(increase(jarvis_errors_total[7d]))", "legendFormat": "errors" }],
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 }
+    }
+  ],
+  "schemaVersion": 39,
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "title": "JARVIS 运行监控",
+  "uid": "jarvis-main",
+  "version": 1
+}

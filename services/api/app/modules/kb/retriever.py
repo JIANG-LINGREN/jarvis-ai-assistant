@@ -5,7 +5,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.kb.embeddings import get_embedding_provider
+from app.core.metrics import RAG_RETRIEVALS
+from app.modules.kb.embeddings import KeywordFallbackEmbeddingProvider, get_embedding_provider
 from app.modules.kb.models import Document, DocumentChunk
 from app.modules.kb.service import has_ready_documents
 
@@ -26,6 +27,10 @@ async def hybrid_search(
         document_id, document_title, snippet, score
     }]。"""
     provider = get_embedding_provider()
+    # 埋点：记录检索模式——无嵌入 API 时降级为关键词模式
+    RAG_RETRIEVALS.labels(
+        "keyword" if isinstance(provider, KeywordFallbackEmbeddingProvider) else "vector"
+    ).inc()
     vectors = await provider.embed([query])
     vec = vectors[0]
 

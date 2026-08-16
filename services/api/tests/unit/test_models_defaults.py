@@ -9,7 +9,7 @@ SQLAlchemy mapped_column(default=...) 的 callable 只在 flush 时求值，
 
 import types
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 
@@ -47,8 +47,8 @@ def _python_default(model, col):
 
 def test_models_registry_registers_all_tables():
     """models_registry 集中 import 后，Base.metadata 必须含全部业务表。"""
-    from app.core.db import Base
     import app.core.models_registry  # noqa: F401  (registration side effect)
+    from app.core.db import Base
 
     names = set(Base.metadata.tables)
     for expected in (

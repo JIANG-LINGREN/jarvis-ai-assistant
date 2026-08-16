@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 import fakeredis.aioredis
 import pytest
-from fastapi import HTTPException
 from fakes import FakeSession, make_user
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings

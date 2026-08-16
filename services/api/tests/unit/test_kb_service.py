@@ -106,7 +106,7 @@ async def test_ingest_success_creates_doc_and_chunks(monkeypatch):
     assert len(chunks) == len(expected_chunks)
     assert all(c.document_id == doc.id for c in chunks)
     assert all(c.tenant_id == "t1" for c in chunks)
-    assert all(c.content == text for c, text in zip(chunks, expected_chunks))
+    assert all(c.content == text for c, text in zip(chunks, expected_chunks, strict=False))
     assert all(len(c.embedding) == 1024 for c in chunks)
     assert session.commits == 1
 

@@ -14,6 +14,25 @@ from app.modules.admin.models import AuditLog
 from app.modules.auth.models import User
 
 
+def _where_value(stmt, column: str):
+    """从 whereclause 提取指定列的绑定值；无该条件返回 None（等价真实 SQL 语义）。"""
+    from sqlalchemy.sql.expression import BinaryExpression, BooleanClauseList
+
+    found = []
+
+    def walk(expr):
+        if isinstance(expr, BooleanClauseList):
+            for clause in expr.clauses:
+                walk(clause)
+        elif isinstance(expr, BinaryExpression):
+            if getattr(expr.left, "name", None) == column:
+                found.append(getattr(expr.right, "value", expr.right))
+
+    if stmt.whereclause is not None:
+        walk(stmt.whereclause)
+    return found[0] if found else None
+
+
 class _EmptyRows:
     def scalars(self):
         return self
@@ -57,10 +76,16 @@ class AdminFakeSession:
         self.commits = 0
         self.rollbacks = 0
         self._seq = 0
+        self.last_stmt = None
 
     async def execute(self, stmt):
+        self.last_stmt = stmt
         text = str(stmt)
         if "audit_logs" in text:
+            # 模拟 SQL：只有路由把 action 条件追加进 whereclause 时才会过滤
+            action = _where_value(stmt, "action")
+            if action is not None:
+                return _RowResult([r for r in self.logs if r.action == action])
             return _RowResult(self.logs)
         if "chat_messages" in text:
             if "sum" in text:
@@ -173,11 +198,31 @@ def test_list_logs_default_limit_ok(admin_client):
     assert admin_client.get("/api/v1/admin/logs").status_code == 200
 
 
-def test_list_logs_filters_by_action(admin_client):
-    """action 过滤参数必须透传（SQL 层追加 where）；参数本身不改变响应形状。"""
-    resp = admin_client.get("/api/v1/admin/logs?action=kb.upload")
+def test_list_logs_filters_by_action(make_admin_client):
+    """action 过滤必须真实落到 SQL where 并过滤结果。
+
+    回归锁：若路由删除 `if action: stmt = stmt.where(...)`，whereclause 不再含
+    action 条件，stub 便不会过滤 → 两条日志都会返回 → 本测试必然失败。
+    """
+    created = datetime.now(UTC)
+    rows = [
+        AuditLog(id="a1", tenant_id="t1", actor_id="u1", action="kb.upload",
+                 resource_type="document", resource_id="d1",
+                 detail={"filename": "手册.md"}, created_at=created),
+        AuditLog(id="a2", tenant_id="t1", actor_id="u1", action="admin.patch_user",
+                 resource_type="user", resource_id="u2", created_at=created),
+    ]
+    session = AdminFakeSession(logs=rows)
+    client = make_admin_client(session)
+    resp = client.get("/api/v1/admin/logs?action=kb.upload")
     assert resp.status_code == 200
-    assert resp.json() == []
+    body = resp.json()
+    assert [a["id"] for a in body] == ["a1"]
+    # 条件确实出现在 whereclause（stub 的过滤依赖它，双保险断言）
+    assert _where_value(session.last_stmt, "action") == "kb.upload"
+    # 未传 action 时不追加条件，全部返回
+    all_resp = client.get("/api/v1/admin/logs")
+    assert [a["id"] for a in all_resp.json()] == ["a1", "a2"]
 
 
 # ---------- users ----------

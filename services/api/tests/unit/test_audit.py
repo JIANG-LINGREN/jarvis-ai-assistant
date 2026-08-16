@@ -1,6 +1,5 @@
 """write_audit：审计模型缺失时优雅降级为 no-op（不击穿业务路径）。"""
 
-import pytest
 
 from app.core.audit import write_audit
 from app.core.tenant import TenantContext

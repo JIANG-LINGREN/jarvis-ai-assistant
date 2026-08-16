@@ -211,9 +211,12 @@ async def test_demo_sales_filters_and_aggregates():
         _sale(3, "产品B", "华东", 5, 500),
     ]
     session = _SalesSession(rows)
-    result = await demo_sales_query(session, CTX, {"month": 1, "product": "产品A", "region": "华东"})
+    filters = {"month": 1, "product": "产品A", "region": "华东"}
+    result = await demo_sales_query(session, CTX, filters)
 
-    assert result["rows"] == [{"month": 1, "product": "产品A", "region": "华东", "units": 10, "revenue": 1000}]
+    assert result["rows"] == [
+        {"month": 1, "product": "产品A", "region": "华东", "units": 10, "revenue": 1000},
+    ]
     assert result["summary"] == {"total_revenue": 1000, "total_units": 10, "count": 1}
     assert result["truncated"] is False
     # 过滤条件确实落到 SQL（fake 记录的 stmt 含 where 条件）

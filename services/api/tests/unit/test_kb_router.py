@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 import pytest
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from app.core.db import get_db_session
 from app.core.deps import get_tenant_context
@@ -203,7 +202,9 @@ def test_search_calls_hybrid_search_with_top_k_5(client, monkeypatch):
     monkeypatch.setattr(kb_router, "hybrid_search", _fake_search)
     resp = client.get("/api/v1/kb/search?q=%E5%85%A8%20%E7%90%86")
     assert resp.status_code == 200
-    assert resp.json() == [{"document_id": "d1", "document_title": "手册", "snippet": "...", "score": 0.9}]
+    assert resp.json() == [
+        {"document_id": "d1", "document_title": "手册", "snippet": "...", "score": 0.9},
+    ]
     assert captured == {"tenant_id": "t1", "query": "全 理", "top_k": 5}
 
 

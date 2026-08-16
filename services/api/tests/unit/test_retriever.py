@@ -7,9 +7,15 @@ FakeSession 按 stmt 的 FROM 子句与 whereclause 路由 execute：
 """
 
 import pytest
+from prometheus_client import REGISTRY
 
 from app.modules.kb.embeddings import KeywordFallbackEmbeddingProvider
 from app.modules.kb.retriever import _escape_like, hybrid_search
+
+
+def _rag_count(mode: str) -> float:
+    """RAG_RETRIEVALS 某 label 的当前计数（从未累加时为 0）。"""
+    return REGISTRY.get_sample_value("jarvis_rag_retrievals_total", {"mode": mode}) or 0.0
 
 
 class Row:
@@ -101,14 +107,29 @@ async def test_hybrid_search_rrf_merges_dual_hit_scores(monkeypatch):
 
 
 async def test_hybrid_search_vector_label_when_provider_not_fallback(monkeypatch):
-    """provider 非 KeywordFallback 实例 → 埋点 label 'vector'（伪 provider 仍可运行）。"""
+    """provider 非 KeywordFallback 实例 → 检索埋点 mode='vector'（label 确实累加）。"""
     session = FakeSession(vec_rows=[Row("d1", "内容")], kw_rows=[], title_rows=[])
     monkeypatch.setattr(
         "app.modules.kb.retriever.get_embedding_provider", lambda: FakeVectorProvider()
     )
+    before = _rag_count("vector")
     hits = await hybrid_search(session, "t1", "q", top_k=5)
     assert len(hits) == 1
     assert hits[0]["document_id"] == "d1"
+    # 埋点：模式判定必须是 vector（回归锁——label 逻辑改了测试立即红）
+    assert _rag_count("vector") == before + 1
+
+
+async def test_hybrid_search_keyword_label_when_fallback_provider(monkeypatch):
+    """KeywordFallback 实例 → 检索埋点 mode='keyword'（降级路径与 vector 区分）。"""
+    session = FakeSession(vec_rows=[Row("d1", "内容")], kw_rows=[], title_rows=[])
+    monkeypatch.setattr(
+        "app.modules.kb.retriever.get_embedding_provider",
+        lambda: KeywordFallbackEmbeddingProvider(),
+    )
+    before = _rag_count("keyword")
+    await hybrid_search(session, "t1", "q", top_k=5)
+    assert _rag_count("keyword") == before + 1
 
 
 async def test_hybrid_search_missing_title_falls_back_to_unknown():
@@ -127,7 +148,8 @@ async def test_hybrid_search_no_hits_returns_empty():
 
 async def test_hybrid_search_limits_top_k():
     vec = [Row(f"d{i}", f"内容{i}") for i in range(8)]
-    session = FakeSession(vec_rows=vec, kw_rows=[], title_rows=[(f"d{i}", f"标题{i}") for i in range(8)])
+    titles = [(f"d{i}", f"标题{i}") for i in range(8)]
+    session = FakeSession(vec_rows=vec, kw_rows=[], title_rows=titles)
     hits = await hybrid_search(session, "t1", "q", top_k=3)
     assert len(hits) == 3
     assert all(h["score"] > 0 for h in hits)

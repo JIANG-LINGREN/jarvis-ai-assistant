@@ -98,6 +98,9 @@ npm run dev
 | `JARVIS_ACCESS_TOKEN_MINUTES` | `15` | access token 有效期 |
 | `JARVIS_REFRESH_TOKEN_DAYS` | `7` | refresh token 有效期（轮换） |
 | `JARVIS_CORS_ORIGINS` | `["http://localhost:5173", "http://localhost"]` | CORS 白名单（逗号分隔列表），自定义域名需加入 |
+| `JARVIS_SEED_DEMO` | `true` | demo 种子账号开关（公开已知凭据 `admin@acme.com` 等）：仅开发/演示开启；**生产必须显式 `false`**，seed 不落任何公开凭据 |
+| `JARVIS_ADMIN_EMAIL` | 空 | 首管理员 bootstrap 用（`scripts/create_admin.py`）：邮箱，可选（也可用 `--email` 参数） |
+| `JARVIS_ADMIN_PASSWORD` | 空 | 首管理员 bootstrap 用（`scripts/create_admin.py`）：密码，可选（也可用 `--password` 参数） |
 
 LLM 与嵌入均走 OpenAI 兼容协议，DeepSeek / OpenAI / 通义 / Ollama 等仅需替换 Base URL、Key 与模型名。
 
@@ -133,7 +136,24 @@ docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d
 
 > **注**：经反代（Caddy/Ingress）后按 IP 的限流依赖 X-Forwarded-For 信任配置（uvicorn 的 `--proxy-headers --forwarded-allow-ips`），当前参考清单未配置该信任，生产部署需按网络拓扑评估后补配。
 
-> **注**：seed 会自动创建演示账号 `admin@acme.com` / `Admin@123`，正式启用前请在管理控制台修改该账号口令。
+> **注**：演示账号 `admin@acme.com` / `Admin@123` 仅当 `JARVIS_SEED_DEMO=true`（开发/演示默认）时由 seed 创建；生产参考清单已显式 `JARVIS_SEED_DEMO=false`，**seed 不创建任何账号**。另外，翻转该开关只会影响后续运行是否创建 demo 账号，**不会清除已存在的 demo 用户**——若在某环境开启过 demo 再关闭，既有账号仍可登录，须自行在管理控制台停用/删除。
+
+#### 首管理员 bootstrap（生产首启必做）
+
+生产（`JARVIS_SEED_DEMO=false`）首启时 seed 只创建默认租户、不创建任何用户；系统没有注册端点、管理控制台需要先登录——**首启建号必须执行一次 `scripts/create_admin.py`**（在默认租户 acme 下 upsert `role="admin"` 账号：不存在则创建、已存在则重置密码，可重复执行；成功消息只打印邮箱与操作类型，绝不回显密码）：
+
+```bash
+# 方式一：compose 生产容器内执行
+docker compose --env-file .env -f infra/compose/docker-compose.prod.yml exec api \
+  python scripts/create_admin.py --email admin@your-domain.com --password '<强密码>'
+
+# 方式二：本地 venv 直连数据库执行（示例 URL 指向 compose 的 5433 端口）
+cd services/api
+export JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis
+../../.venv/Scripts/python scripts/create_admin.py --email admin@your-domain.com --password '<强密码>'
+```
+
+邮箱/密码也可省略参数、改用环境变量 `JARVIS_ADMIN_EMAIL` / `JARVIS_ADMIN_PASSWORD`；两者皆无时脚本报错退出（exit 2）。若默认租户不存在（未运行 seed），脚本报错提示先运行 `python scripts/seed.py`（exit 1）。
 
 ### 5.2 Kubernetes 参考清单
 

@@ -27,7 +27,9 @@ scripts/start.bat        # Windows
 #           另开终端 cd apps/web && npm run dev 启动前端
 
 # 4. 打开 http://localhost:5173
-#    演示账号：admin@acme.com / Admin@123
+#    演示账号：admin@acme.com / Admin@123（仅开发/演示默认创建；生产见
+#    docs/deployment.md §5.1「首管理员 bootstrap」——生产关闭 demo 种子，
+#    首启需用 scripts/create_admin.py 建号；翻转 seed_demo 不会清除既有用户）
 ```
 
 ## 核心能力

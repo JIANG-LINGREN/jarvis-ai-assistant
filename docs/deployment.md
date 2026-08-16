@@ -48,9 +48,10 @@ cd services/api
 cp ../../.env.example .env
 ```
 
-**步骤 2 — 启动基础设施**：
+**步骤 2 — 启动基础设施**（回到仓库根目录执行）：
 
 ```bash
+cd ..
 docker compose -f infra/compose/docker-compose.yml up -d postgres redis
 ```
 
@@ -193,7 +194,7 @@ API 容器启动命令本身已包含 `alembic upgrade head`，普通重启无�
 |---|---|---|
 | 5433 / 6379 / 5173 / 8000 端口被占用 | 其他进程占用了端口 | 释放端口；或修改 compose 映射与启动命令端口并保持一致 |
 | 连接数据库被拒绝（`connection refused`） | Docker 未运行 / postgres 容器未启动 | `docker compose -f infra/compose/docker-compose.yml up -d postgres redis` 后重试；确认 `JARVIS_DATABASE_URL` 端口为 5433 |
-| 集成测试启动即报错「只允许连接独立测试库」 | `JARVIS_DATABASE_URL` 未指向 `jarvis_test` | 先创建测试库 `jarvis_test`（5433），并设置 `JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test`；**绝不能让集成测试跑在开发库 jarvis 上**（测试会 TRUNCATE 全部表） |
+| 集成测试启动即报错「只允许连接独立测试库」 | `JARVIS_DATABASE_URL` 未指向 `jarvis_test` | 先创建测试库 `jarvis_test`（5433），并设置 `JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test`；**绝不能让集成测试跑在开发库 jarvis 上**（测试会 TRUNCATE 全部表）；建库与迁移的完整前置条件见 README「测试」章节 |
 | 对话返回「未配置」提示/模拟回复 | LLM 未配置 | 在 `services/api/.env` 填写 `JARVIS_LLM_BASE_URL` / `JARVIS_LLM_API_KEY`（docker compose 容器模式为根目录 `.env`）后重启 API；RAG 无嵌入 Key 时自动降级关键词检索，属正常行为 |
 | 语音按钮不可用或无声 | 浏览器不支持（非 Chrome/Edge）或生产环境非 HTTPS | 换用 Chrome/Edge；生产环境必须 HTTPS（localhost 可豁免）；检查麦克风权限 |
 | 请求返回 429 | 触发限流（登录 5 次/分钟/IP+邮箱，聊天 30 次/分钟/用户） | 等待窗口重置，响应头 `Retry-After` 给出秒数 |

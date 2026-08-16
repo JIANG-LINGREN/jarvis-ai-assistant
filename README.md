@@ -13,14 +13,17 @@
 #    容器模式例外——compose 经 env_file 读取根目录 .env
 cd services/api && cp ../../.env.example .env
 
-# 2. 首次使用：在仓库根创建虚拟环境并安装后端依赖（venv 位于根目录 .venv）
+# 2. 首次使用：在仓库根创建虚拟环境并安装依赖（venv 位于根目录 .venv）
 cd .. && python -m venv .venv
 cd services/api && ../../.venv/Scripts/python -m pip install -e ".[dev]"
+cd ../apps/web && npm install
 
-# 3. 一键启动（数据库 + 后端 + 前端）
+# 3. 一键启动（数据库 + 后端 + 前端）——回到仓库根目录执行
+cd ..
 scripts/start.bat        # Windows
-# Git Bash：dev.sh 仅启动后端——先 docker compose -f infra/compose/docker-compose.yml
-#           up -d postgres redis，再 bash scripts/dev.sh，
+# Git Bash（均在仓库根目录）：先起数据库
+#           docker compose -f infra/compose/docker-compose.yml up -d postgres redis
+#           再 bash scripts/dev.sh（dev.sh 仅启动后端），
 #           另开终端 cd apps/web && npm run dev 启动前端
 
 # 4. 打开 http://localhost:5173
@@ -60,15 +63,15 @@ scripts/start.bat        # Windows
 ```bash
 cd services/api && ../../.venv/Scripts/python -m pytest tests/unit      # 单元
 ../../.venv/Scripts/python -m pytest tests/integration -m integration --no-cov   # 集成
-cd apps/web && npm test                                                 # 前端
+cd ../apps/web && npm test                                              # 前端
 ```
 
 集成测试前置条件：
 - 本地 Postgres 需运行于 5433 端口：`docker compose -f infra/compose/docker-compose.yml up -d postgres`
 - Redis 必须运行于 6379（限流器与 refresh token 吊销依赖真实 Redis）：`docker compose -f infra/compose/docker-compose.yml up -d redis`
 - 首次运行前创建测试库 jarvis_test：`docker exec jarvis-postgres psql -U jarvis -c "CREATE DATABASE jarvis_test"`
-- 设置环境变量：`JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test`
-- 首次运行前对 jarvis_test 执行迁移（在已设置上述环境变量的终端中）：`cd services/api && ../../.venv/Scripts/python -m alembic upgrade head`
+- 在将运行迁移与测试的终端中先导出环境变量：`export JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test`（Windows cmd 用 `set JARVIS_DATABASE_URL=...`，PowerShell 用 `$env:JARVIS_DATABASE_URL="..."`）
+- 首次运行前对 jarvis_test 执行迁移（已导出上述环境变量）：`cd services/api && ../../.venv/Scripts/python -m alembic upgrade head`
 - 集成测试绝不允许跑在开发库 jarvis 上（测试会 TRUNCATE 全部表）
 
 ## 路线图（后续切片）

@@ -341,3 +341,87 @@ async def test_provider_retries_without_stream_options_on_400():
     assert [e.delta for e in events if e.delta] == ["ok"]
     assert events[-1].kind == "done"
     assert b"stream_options" not in route.calls[1].request.content
+
+
+@respx.mock
+async def test_provider_flushes_tool_buf_on_done_without_finish_reason():
+    respx.post("https://llm.test/v1/chat/completions").mock(
+        return_value=Response(
+            200,
+            content=b"".join([
+                _chunk({
+                    "choices": [{
+                        "delta": {"tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_1",
+                                "function": {"name": "get_time", "arguments": ""},
+                            },
+                        ]},
+                        "finish_reason": None,
+                    }],
+                    "usage": None,
+                }),
+                _chunk({
+                    "choices": [{
+                        "delta": {"tool_calls": [
+                            {"index": 0, "function": {"arguments": '{"tz":"Asia/Shanghai"}'}},
+                        ]},
+                        "finish_reason": None,
+                    }],
+                    "usage": None,
+                }),
+                b"data: [DONE]\n\n",
+            ]),
+        ),
+    )
+    provider = OpenAICompatProvider(base_url="https://llm.test/v1", api_key="k", model="m")
+    events = [ev async for ev in provider.chat_stream([{"role": "user", "content": "hi"}])]
+    assert [e.kind for e in events] == ["tool_call", "done"]
+    tool_events = [e for e in events if e.kind == "tool_call"]
+    assert tool_events[0].tool_call.name == "get_time"
+    assert tool_events[0].tool_call.arguments == {"tz": "Asia/Shanghai"}
+
+
+@respx.mock
+async def test_provider_flushes_tool_buf_on_stop_finish_reason():
+    respx.post("https://llm.test/v1/chat/completions").mock(
+        return_value=Response(
+            200,
+            content=b"".join([
+                _chunk({
+                    "choices": [{
+                        "delta": {"tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_1",
+                                "function": {"name": "get_time", "arguments": ""},
+                            },
+                        ]},
+                        "finish_reason": None,
+                    }],
+                    "usage": None,
+                }),
+                _chunk({
+                    "choices": [{
+                        "delta": {"tool_calls": [
+                            {"index": 0, "function": {"arguments": '{"tz":"Asia/Shanghai"}'}},
+                        ]},
+                        "finish_reason": None,
+                    }],
+                    "usage": None,
+                }),
+                _chunk({
+                    "choices": [{"delta": {}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+                }),
+                b"data: [DONE]\n\n",
+            ]),
+        ),
+    )
+    provider = OpenAICompatProvider(base_url="https://llm.test/v1", api_key="k", model="m")
+    events = [ev async for ev in provider.chat_stream([{"role": "user", "content": "hi"}])]
+    assert [e.kind for e in events] == ["tool_call", "done"]
+    tool_events = [e for e in events if e.kind == "tool_call"]
+    assert tool_events[0].tool_call.arguments == {"tz": "Asia/Shanghai"}
+    assert events[-1].usage == {"prompt_tokens": 2, "completion_tokens": 1}

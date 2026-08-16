@@ -1,13 +1,11 @@
 import math
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenant import TenantContext
 from app.modules.tools.models import OutboxEmail
-
-# 演示数据：M1-7 种子脚本写入 demo_sales（M4-4 改查库）——先内嵌常量，M4-4 替换
-DEMO_SALES_DATA: list[dict] = []
 
 
 async def get_time(session: AsyncSession, ctx: TenantContext, args: dict) -> dict:
@@ -52,20 +50,36 @@ async def send_email(session: AsyncSession, ctx: TenantContext, args: dict) -> d
 
 
 async def demo_sales_query(session: AsyncSession, ctx: TenantContext, args: dict) -> dict:
-    """查询种子销售数据（按月/产品/区域聚合）。M4-4 起查 demo_sales 表。"""
-    month = args.get("month")
-    product = args.get("product")
-    region = args.get("region")
-    rows = DEMO_SALES_DATA
-    if month is not None:
-        rows = [r for r in rows if r["month"] == int(month)]
-    if product:
-        rows = [r for r in rows if r["product"] == product]
-    if region:
-        rows = [r for r in rows if r["region"] == region]
-    total_revenue = sum(r["revenue"] for r in rows)
-    total_units = sum(r["units"] for r in rows)
+    """查询演示销售数据（demo_sales 表）：按月/产品/区域过滤，返回聚合汇总。"""
+    from app.modules.tools.models import DemoSale
+
+    stmt = select(DemoSale).where(DemoSale.tenant_id == ctx.tenant_id)
+    if args.get("month") is not None:
+        try:
+            month = int(args["month"])
+        except (TypeError, ValueError):
+            raise ValueError("invalid month") from None
+        if not 1 <= month <= 6:
+            raise ValueError("month must be 1-6")
+        stmt = stmt.where(DemoSale.month == month)
+    if args.get("product"):
+        stmt = stmt.where(DemoSale.product == str(args["product"]))
+    if args.get("region"):
+        stmt = stmt.where(DemoSale.region == str(args["region"]))
+    stmt = stmt.order_by(DemoSale.month)
+    result = await session.execute(stmt)
+    rows = [
+        {
+            "month": r.month, "product": r.product, "region": r.region,
+            "units": r.units, "revenue": r.revenue,
+        }
+        for r in result.scalars().all()
+    ]
     return {
         "rows": rows[:50],
-        "summary": {"total_revenue": total_revenue, "total_units": total_units, "count": len(rows)},
+        "summary": {
+            "total_revenue": sum(r["revenue"] for r in rows),
+            "total_units": sum(r["units"] for r in rows),
+            "count": len(rows),
+        },
     }

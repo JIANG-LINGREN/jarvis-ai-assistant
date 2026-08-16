@@ -1,5 +1,13 @@
 name: jarvis
 
+# 显式网络 + 固定 subnet：让 uvicorn 的 --forwarded-allow-ips 可以信任 nginx
+# 代理 IP，否则部署路径下所有经 :80 的请求共享同一个 {nginx容器IP}:login 限流桶
+networks:
+  jarvis-net:
+    ipam:
+      config:
+        - subnet: "172.30.0.0/24"
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -10,6 +18,7 @@ services:
       POSTGRES_DB: jarvis
     ports: ["5433:5432"]   # host 5433 — 5432 is taken by another project
     volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [jarvis-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U jarvis -d jarvis"]
       interval: 5s
@@ -20,6 +29,7 @@ services:
     image: redis:7-alpine
     container_name: jarvis-redis
     ports: ["6379:6379"]
+    networks: [jarvis-net]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -37,14 +47,16 @@ services:
     environment:
       JARVIS_DATABASE_URL: postgresql+asyncpg://jarvis:jarvis@postgres:5432/jarvis
       JARVIS_REDIS_URL: redis://redis:6379/0
-    ports: ["8000:8000"]
+    # 只绑 host loopback：防直连 8000 伪造 XFF 绕过限流
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [jarvis-net]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     command: >
       sh -c "alembic upgrade head &&
              python scripts/seed.py &&
-             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips 172.30.0.0/24"
 
   web:
     build:
@@ -52,6 +64,7 @@ services:
       dockerfile: infra/docker/Dockerfile.web
     container_name: jarvis-web
     ports: ["80:80"]
+    networks: [jarvis-net]
     depends_on: [api]
 
   prometheus:
@@ -59,6 +72,7 @@ services:
     container_name: jarvis-prometheus
     volumes: ["../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
     ports: ["9090:9090"]
+    networks: [jarvis-net]
     profiles: ["monitoring"]
 
   grafana:
@@ -70,6 +84,7 @@ services:
     volumes:
       - ../monitoring/grafana-provisioning:/etc/grafana/provisioning:ro
     ports: ["3001:3000"]
+    networks: [jarvis-net]
     profiles: ["monitoring"]
 
 volumes:

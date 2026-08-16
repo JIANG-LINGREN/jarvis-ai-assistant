@@ -232,6 +232,12 @@ def test_me_rejects_inactive_user(make_client):
     assert resp.status_code == 401
 
 
+def _pin_rate_limit_clock(monkeypatch):
+    """固定限流时钟：固定窗口按秒取整，不 pin 则 t=59.99/t=60.01 两次调用
+    落入不同窗口 → 429 用例 0.1–0.5% 概率偶发 flaky。"""
+    monkeypatch.setattr("app.core.limiter.time.time", lambda: 1_700_000_000)
+
+
 def test_login_429_when_rate_limited(make_client, monkeypatch):
     """M5-5：登录限流真实触发 429（阈值压到 1/分钟，不依赖默认值 5）。"""
     # 只影响调用点内 `from app.core.config import get_settings` 的 limiter；
@@ -239,9 +245,32 @@ def test_login_429_when_rate_limited(make_client, monkeypatch):
     monkeypatch.setattr(
         "app.core.config.get_settings", lambda: Settings(rate_limit_login=1)
     )
+    _pin_rate_limit_clock(monkeypatch)
     api = make_client(FakeSession(users=[make_user()]))
     payload = {"email": "admin@acme.com", "password": "password123"}
-    assert api.post("/api/v1/auth/login", json=payload).status_code == 200  # 未超限正常走
+    resp1 = api.post("/api/v1/auth/login", json=payload)
+    assert resp1.status_code == 200  # 未超限正常走
+    assert resp1.headers.get("Retry-After") is None
     resp = api.post("/api/v1/auth/login", json=payload)
     assert resp.status_code == 429
     assert resp.json()["detail"] == "请求过于频繁，请稍后再试"
+    assert resp.headers.get("Retry-After") == "60"
+
+
+def test_login_429_email_buckets_are_independent(make_client, monkeypatch):
+    """M5-5：限流 key 含 email——同一 IP 不同邮箱独立计数（NAT 场景不误伤）。"""
+    monkeypatch.setattr(
+        "app.core.config.get_settings", lambda: Settings(rate_limit_login=1)
+    )
+    _pin_rate_limit_clock(monkeypatch)
+    users = [
+        make_user(email="admin@acme.com"),
+        make_user(id="u2", email="bob@acme.com"),
+    ]
+    api = make_client(FakeSession(users=users))
+    alice = {"email": "admin@acme.com", "password": "password123"}
+    bob = {"email": "bob@acme.com", "password": "password123"}
+    assert api.post("/api/v1/auth/login", json=alice).status_code == 200  # alice 打满配额
+    # limit=1 下 bob 首次请求仍 200 → 桶独立，alice 的配额不影响 bob
+    assert api.post("/api/v1/auth/login", json=bob).status_code == 200
+    assert api.post("/api/v1/auth/login", json=alice).status_code == 429

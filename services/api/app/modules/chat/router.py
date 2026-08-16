@@ -78,7 +78,11 @@ async def send_message(
 
     limiter = get_chat_limiter(get_redis())
     if not await limiter.allow(f"{ctx.tenant_id}:{ctx.user_id}:chat"):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "对话过于频繁，请稍后再试")
+        log.warning("chat.rate_limited", user_id=ctx.user_id, tenant_id=ctx.tenant_id)
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "对话过于频繁，请稍后再试",
+            headers={"Retry-After": str(limiter.window_seconds)},
+        )
 
     async def event_stream():
         # 流专用 session：yield-dependency 的 teardown 发生在 SSE 生成器启动之前，

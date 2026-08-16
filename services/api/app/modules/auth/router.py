@@ -54,15 +54,20 @@ CurrentUserDep = Annotated[TenantContext, Depends(get_current_user)]
 
 @router.post("/login", response_model=TokenPair)
 async def login(body: LoginRequest, request: Request, session: SessionDep) -> TokenPair:
-    # M5-5：登录限流（Redis 固定窗口，按客户端 IP）；Redis 不可用时 allow 抛错 → 500，
+    # M5-5：登录限流（Redis 固定窗口，按客户端 IP + 邮箱——IP 级桶防全站共享坍缩，
+    # email 维度缓解 NAT 误伤并纵深防单账号爆破）；Redis 不可用时 allow 抛错 → 500，
     # 限流器挂了不放行（拒绝服务优于放开）。
     from app.core.limiter import get_login_limiter
     from app.core.redis import get_redis
 
     limiter = get_login_limiter(get_redis())
-    client_ip = request.client.host if request.client else "unknown"
-    if not await limiter.allow(f"{client_ip}:login"):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "请求过于频繁，请稍后再试")
+    client_ip = _client_ip(request) or "unknown"
+    if not await limiter.allow(f"{client_ip}:{body.email}:login"):
+        log.warning("auth.rate_limited", ip=client_ip, email=body.email)
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "请求过于频繁，请稍后再试",
+            headers={"Retry-After": str(limiter.window_seconds)},
+        )
     service = AuthService()
     # single-tenant stage: locate tenant by global email lookup (accepted per plan;
     # M4 moves to explicit tenant slug); async_login re-queries tenant-scoped

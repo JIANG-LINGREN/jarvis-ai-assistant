@@ -42,7 +42,12 @@ def test_send_message_429_when_rate_limited(make_client, fake_redis, monkeypatch
     monkeypatch.setattr(chat_router, "ChatService", _StubService)
 
     api = make_client(FakeSession(users=[make_user()]))
-    headers = {"Authorization": f"Bearer {create_access_token('t1', 'u1', 'admin')}"}
+    # token 必须先于 pin 时钟签发：pyjwt 用真实时钟校验 exp/iat，
+    # pin 后的 iat 会落在过去 → 判过期 401
+    token = create_access_token("t1", "u1", "admin")
+    # 固定限流时钟，避免窗口边界（59.99/60.01）偶发 flaky
+    monkeypatch.setattr("app.core.limiter.time.time", lambda: 1_700_000_000)
+    headers = {"Authorization": f"Bearer {token}"}
     resp1 = api.post(
         "/api/v1/chat/sessions/s1/messages",
         headers=headers,

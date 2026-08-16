@@ -20,27 +20,37 @@ interface ChatState {
   reset: () => void
 }
 
+/** initSession 并发幂等守卫（StrictMode 双 effect / 快速重挂载） */
+let initInflight: Promise<void> | null = null
+
 export const useChatStore = create<ChatState>((set, get) => ({
   sessionId: null,
   messages: [],
   streaming: false,
 
-  initSession: async () => {
-    const sessions = await api.get<{ id: string; title: string }[]>('/chat/sessions')
-    if (sessions.length > 0) {
-      set({ sessionId: sessions[0]!.id })
-      const msgs = await api.get<ChatMessage[]>(`/chat/sessions/${sessions[0]!.id}/messages`)
-      set({ messages: msgs })
-    } else {
-      const created = await api.post<{ id: string; title: string }>('/chat/sessions', {})
-      set({ sessionId: created.id, messages: [] })
-    }
+  initSession: () => {
+    if (get().sessionId || initInflight) return initInflight ?? Promise.resolve()
+    initInflight = (async () => {
+      const sessions = await api.get<{ id: string; title: string }[]>('/chat/sessions')
+      if (sessions.length > 0) {
+        set({ sessionId: sessions[0]!.id })
+        const msgs = await api.get<ChatMessage[]>(`/chat/sessions/${sessions[0]!.id}/messages`)
+        set({ messages: msgs })
+      } else {
+        const created = await api.post<{ id: string; title: string }>('/chat/sessions', {})
+        set({ sessionId: created.id, messages: [] })
+      }
+    })().finally(() => {
+      initInflight = null
+    })
+    return initInflight
   },
 
   send: async (content) => {
     const { sessionId } = get()
     if (!sessionId || get().streaming) return
     set({ streaming: true })
+    let terminal = false // 收到 done/error 才算正常终止，否则（静默断流）finally 兜底复位
     const userMsg: ChatMessage = {
       id: `local-${Date.now()}`, role: 'user', content, created_at: new Date().toISOString(),
     }
@@ -75,14 +85,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
             }
             break
           case 'done':
+            terminal = true
             useHologramStore.getState().setMode('idle')
+            // done.content 为权威最终文本（含输出审查替换文案与 strip 归一化），替换而非拼接
+            if (ev.content) {
+              const finalContent = ev.content
+              set({
+                messages: get().messages.map((m) =>
+                  m.id === assistantMsg.id ? { ...m, content: finalContent } : m,
+                ),
+              })
+            }
             break
           case 'error':
+            terminal = true
             useHologramStore.getState().setMode('idle')
             set({
               messages: get().messages.map((m) =>
                 m.id === assistantMsg.id
-                  ? { ...m, content: m.content || `⚠ ${ev.message ?? '未知错误'}` }
+                  ? { ...m, content: `${m.content}\n\n⚠ ${ev.message ?? '未知错误'}` }
                   : m,
               ),
             })
@@ -97,6 +118,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         ),
       })
     } finally {
+      // 流被静默截断（无 done/error）时兜底复位 hologram，避免永久卡在 speaking
+      if (!terminal) useHologramStore.getState().setMode('idle')
       set({ streaming: false })
     }
   },

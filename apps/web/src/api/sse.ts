@@ -44,4 +44,17 @@ export async function streamChat(
       }
     }
   }
+  // 排空尾部 buffer + decoder flush（连接恰在最终 data: 行未写全 \n\n 时截断，事件滞留于此）
+  buffer += decoder.decode()
+  const tail = buffer.trim()
+  if (tail) {
+    const line = tail.split('\n').find((l) => l.startsWith('data:'))
+    if (line) {
+      try {
+        onEvent(JSON.parse(line.slice(5).trim()) as SSEEventData)
+      } catch {
+        // 忽略不可解析的片段
+      }
+    }
+  }
 }

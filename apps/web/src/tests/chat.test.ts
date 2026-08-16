@@ -35,4 +35,47 @@ describe('chat store', () => {
     const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
     expect(assistant?.content).toContain('LLM 未配置')
   })
+
+  it('recovers idle mode when the stream ends without a terminal event', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } })))
+    await useChatStore.getState().send('测试')
+    expect(useChatStore.getState().streaming).toBe(false)
+    expect(useHologramStore.getState().mode).toBe('idle')
+  })
+
+  it('appends the error message after partial deltas', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'delta', content: '部分回答' },
+      { type: 'error', message: 'LLM 中断' },
+    ])))
+    await useChatStore.getState().send('测试')
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.content).toBe('部分回答\n\n⚠ LLM 中断')
+  })
+
+  it('honors authoritative done content (output review redaction)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'delta', content: '泄露原文' },
+      { type: 'done', content: '[已审查]' },
+    ])))
+    await useChatStore.getState().send('测试')
+    const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
+    expect(assistant?.content).toBe('[已审查]')
+  })
+
+  it('initSession is idempotent under concurrent invocation', async () => {
+    const methods: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      methods.push(method)
+      if (method === 'POST') {
+        return new Response(JSON.stringify({ id: 'new-s1', title: '新会话' }), { status: 200 })
+      }
+      return new Response('[]', { status: 200 })
+    }))
+    useChatStore.setState({ sessionId: null, messages: [], streaming: false })
+    await Promise.all([useChatStore.getState().initSession(), useChatStore.getState().initSession()])
+    expect(methods.filter((m) => m === 'POST')).toHaveLength(1)
+    expect(useChatStore.getState().sessionId).toBe('new-s1')
+  })
 })

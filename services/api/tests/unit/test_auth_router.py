@@ -52,6 +52,21 @@ def test_login_wrong_password_returns_401(client):
     assert resp.status_code == 401
 
 
+def test_login_wrong_password_writes_failed_audit(client):
+    """M5-2：密码错误（user 存在）落 auth.login_failed 审计一条，再 raise。"""
+    api, fake = client
+    resp = api.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@acme.com", "password": "wrong-password"},
+    )
+    assert resp.status_code == 401
+    audits = [o for o in fake.added if isinstance(o, AuditLog)]
+    assert len(audits) == 1
+    assert audits[0].action == "auth.login_failed"
+    assert audits[0].actor_id == "u1"
+    assert audits[0].detail == {"email": "admin@acme.com"}
+
+
 def test_login_unknown_user_returns_401(make_client):
     api = make_client(FakeSession(users=[]))
     resp = api.post(
@@ -59,6 +74,19 @@ def test_login_unknown_user_returns_401(make_client):
         json={"email": "nobody@x.com", "password": "password123"},
     )
     assert resp.status_code == 401
+
+
+def test_login_unknown_user_writes_no_audit(make_client):
+    """M5-2：未知邮箱 user 不存在——AuditLog tenant_id/actor_id 为 FK NOT NULL，
+    无法写审计（FK 约束），保持 log.warning 即可。"""
+    fake = FakeSession(users=[])
+    api = make_client(fake)
+    resp = api.post(
+        "/api/v1/auth/login",
+        json={"email": "nobody@x.com", "password": "password123"},
+    )
+    assert resp.status_code == 401
+    assert not any(isinstance(o, AuditLog) for o in fake.added)
 
 
 def test_login_rejects_malformed_email(client):
@@ -100,6 +128,20 @@ def test_refresh_rotates_old_token(client):
     assert resp.status_code == 200
     assert old.revoked_at is not None
     assert decode_access_token(resp.json()["access_token"])["tenant_id"] == "t1"
+
+
+def test_refresh_writes_audit_log(client):
+    """M5-2：刷新成功写 auth.refresh 审计一条（与新 refresh token 同事务）。"""
+    api, fake = client
+    raw = "raw-refresh-audit"
+    fake.tokens.append(make_refresh_token(raw))
+    resp = api.post("/api/v1/auth/refresh", json={"refresh_token": raw})
+    assert resp.status_code == 200
+    audits = [o for o in fake.added if isinstance(o, AuditLog)]
+    assert len(audits) == 1
+    assert audits[0].action == "auth.refresh"
+    assert audits[0].actor_id == "u1"
+    assert audits[0].resource_id == "u1"
 
 
 def test_logout_revokes_token(client):

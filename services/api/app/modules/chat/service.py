@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import write_audit
 from app.core.logging import get_logger
 from app.core.tenant import TenantContext
 from app.modules.chat.guards import review_output, sanitize_input
@@ -127,6 +128,10 @@ class ChatService:
                 try:
                     result = await spec.handler(session, ctx, call["arguments"])
                     executed.append({"name": spec.name, "result": result})
+                    await write_audit(
+                        session, ctx, "tool.run", "tool", None,
+                        {"name": spec.name, "args": call["arguments"]},
+                    )
                     messages.append({
                         "role": "tool", "tool_call_id": call["id"], "content": str(result),
                     })

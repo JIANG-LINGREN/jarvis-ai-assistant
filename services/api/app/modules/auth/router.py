@@ -63,6 +63,16 @@ async def login(body: LoginRequest, request: Request, session: SessionDep) -> To
             session, user.tenant_id if user else "", body.email, body.password
         )
     except HTTPException:
+        # M5-2：user 存在（密码错误/已禁用）时落审计；user 不存在（未知邮箱）受
+        # AuditLog FK 约束无法写，保留 log.warning 即可。审计先 commit 落库再 raise，
+        # 避免 FastAPI 依赖关闭时回滚（失败路径原本无 commit）。
+        if user is not None:
+            await write_audit(
+                session, TenantContext(user.tenant_id, user.id, user.role),
+                "auth.login_failed", "session", user.id,
+                detail={"email": body.email}, ip=_client_ip(request),
+            )
+        await session.commit()
         log.warning(
             "auth.login_failed",
             email=body.email,
@@ -85,6 +95,19 @@ async def refresh(body: RefreshRequest, session: SessionDep) -> TokenPair:
     except HTTPException as exc:
         log.warning("auth.refresh_rejected", reason=exc.detail)
         raise
+    # M5-2：成功刷新写 auth.refresh 审计。decode 防御性包 try——refresh 是外部可控
+    # 入口，垃圾 access_token 不应击穿成 500；内部签发 token 正常不会失败。
+    try:
+        payload = decode_access_token(pair.access_token)
+    except (pyjwt.ExpiredSignatureError, pyjwt.InvalidTokenError):
+        payload = None
+    if payload and payload.get("user_id"):
+        user = await get_user_by_id(session, payload["user_id"])
+        if user:
+            await write_audit(
+                session, TenantContext(user.tenant_id, user.id, user.role),
+                "auth.refresh", "session", user.id,
+            )
     await session.commit()
     return pair
 

@@ -1,8 +1,9 @@
 from datetime import UTC, datetime
 
 from app.core.tenant import TenantContext
+from app.modules.admin.models import AuditLog
 from app.modules.chat.models import ChatMessage, ChatSession
-from app.modules.chat.providers import LLMStreamEvent
+from app.modules.chat.providers import LLMStreamEvent, ToolCall
 from app.modules.chat.service import ChatService
 
 _REDACTED_OUTPUT = "（回复内容已被安全策略拦截。）"
@@ -16,6 +17,25 @@ class RecordingProvider:
 
     async def chat_stream(self, messages, tools):
         self.received_messages.extend(messages)
+        yield LLMStreamEvent(kind="delta", delta=self.output)
+        yield LLMStreamEvent(kind="done", usage=self.usage)
+
+
+class ToolCallProvider(RecordingProvider):
+    """第一轮请求 get_time 工具（执行成功），之后正常收尾。"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._round = 0
+
+    async def chat_stream(self, messages, tools):
+        self._round += 1
+        if self._round == 1:
+            yield LLMStreamEvent(
+                kind="tool_call",
+                tool_call=ToolCall(id="call_1", name="get_time", arguments={}),
+            )
+            return
         yield LLMStreamEvent(kind="delta", delta=self.output)
         yield LLMStreamEvent(kind="done", usage=self.usage)
 
@@ -148,3 +168,25 @@ async def test_stream_reply_forwards_usage_and_persists_total_tokens():
     assert done["usage"] == {"total_tokens": 12, "completion_tokens": 8}
     assistant = [m for m in session.messages if m.role == "assistant"][0]
     assert assistant.tokens_used == 12
+
+
+async def test_stream_reply_audits_successful_tool_run():
+    """M5-2：工具执行成功路径写 tool.run 审计，detail 含 name/args；
+    审计与文件末尾 commit 同事务（此处经 FakeSession.flush 挂起于 messages）。"""
+    session = FakeSession()
+    service = ChatService(provider=ToolCallProvider())
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "现在几点")]
+
+    tool_done = [
+        ev for ev in events
+        if ev["type"] == "tool" and ev["tool"]["status"] == "done"
+    ]
+    assert len(tool_done) == 1
+    assert tool_done[0]["tool"]["name"] == "get_time"
+    audits = [m for m in session.messages if isinstance(m, AuditLog)]
+    assert len(audits) == 1
+    assert audits[0].action == "tool.run"
+    assert audits[0].tenant_id == "t1"
+    assert audits[0].actor_id == "u1"
+    assert audits[0].detail == {"name": "get_time", "args": {}}

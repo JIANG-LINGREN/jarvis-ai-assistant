@@ -21,7 +21,7 @@ export const useHologramStore = create<HologramState>((set) => ({
   dataIntensity: 0,
   setMode: (mode) => set({ mode }),
   beginTask: (taskName) => set({ mode: 'task', taskName, progress: 0 }),
-  setProgress: (progress) => set({ progress: Math.min(1, Math.max(0, progress)) }),
+  setProgress: (progress) => set({ progress: Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0 }),
   endTask: () => set({ mode: 'idle', taskName: null, progress: 0 }),
-  setDataIntensity: (dataIntensity) => set({ dataIntensity: Math.min(1, Math.max(0, dataIntensity)) }),
+  setDataIntensity: (dataIntensity) => set({ dataIntensity: Number.isFinite(dataIntensity) ? Math.min(1, Math.max(0, dataIntensity)) : 0 }),
 }))

@@ -14,6 +14,7 @@ export interface ChatMessage {
 interface ChatState {
   sessionId: string | null
   messages: ChatMessage[]
+  toolResults: { name: string; result?: unknown }[]
   streaming: boolean
   initSession: () => Promise<void>
   send: (content: string) => Promise<void>
@@ -26,6 +27,7 @@ let initInflight: Promise<void> | null = null
 export const useChatStore = create<ChatState>((set, get) => ({
   sessionId: null,
   messages: [],
+  toolResults: [],
   streaming: false,
 
   initSession: () => {
@@ -82,6 +84,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
               useHologramStore.getState().beginTask(`执行工具：${ev.tool.name}`)
             } else {
               useHologramStore.getState().endTask()
+              if (ev.tool?.status === 'done' && ev.tool.result) {
+                set({ toolResults: [...get().toolResults, { name: ev.tool.name!, result: ev.tool.result }] })
+              }
             }
             break
           case 'done':
@@ -124,5 +129,5 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  reset: () => set({ sessionId: null, messages: [], streaming: false }),
+  reset: () => set({ sessionId: null, messages: [], toolResults: [], streaming: false }),
 }))

@@ -10,7 +10,7 @@ function sseResponse(events: unknown[]): Response {
 describe('chat store', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
-    useChatStore.setState({ sessionId: 's1', messages: [], streaming: false })
+    useChatStore.setState({ sessionId: 's1', messages: [], toolResults: [], streaming: false })
     useHologramStore.setState({ mode: 'idle' })
   })
 
@@ -61,6 +61,36 @@ describe('chat store', () => {
     await useChatStore.getState().send('测试')
     const assistant = useChatStore.getState().messages.find((m) => m.role === 'assistant')
     expect(assistant?.content).toBe('[已审查]')
+  })
+
+  it('captures tool results when a tool finishes with a result', async () => {
+    const salesResult = { rows: [{ month: 1, product: 'A', region: '华东', revenue: 100 }], truncated: false }
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'running' } },
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'done', result: salesResult } },
+      { type: 'done', content: '查询完成' },
+    ])))
+    await useChatStore.getState().send('查一下销售数据')
+    expect(useChatStore.getState().toolResults).toEqual([
+      { name: 'demo_sales_query', result: salesResult },
+    ])
+  })
+
+  it('does not capture tool results without a done result payload', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      { type: 'tool', tool: { name: 'demo_sales_query', status: 'running' } },
+      { type: 'done', content: '完成' },
+    ])))
+    await useChatStore.getState().send('测试')
+    expect(useChatStore.getState().toolResults).toEqual([])
+  })
+
+  it('clears tool results on reset', () => {
+    useChatStore.setState({
+      toolResults: [{ name: 'demo_sales_query', result: { rows: [] } }],
+    })
+    useChatStore.getState().reset()
+    expect(useChatStore.getState().toolResults).toEqual([])
   })
 
   it('initSession is idempotent under concurrent invocation', async () => {

@@ -1,0 +1,59 @@
+import fakeredis.aioredis
+import pytest
+from fakes import FakeSession, make_user
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.core.db import get_db_session
+from app.core.security import create_access_token
+from app.main import app
+from app.modules.chat import router as chat_router
+
+
+@pytest.fixture
+def fake_redis(monkeypatch):
+    """替换 get_redis 为独立 FakeRedis，避免触碰真实 Redis（M5-5）。"""
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("app.core.redis.get_redis", lambda: redis)
+    return redis
+
+
+@pytest.fixture
+def make_client():
+    def _make(fake: FakeSession) -> TestClient:
+        app.dependency_overrides[get_db_session] = lambda: fake
+        return TestClient(app)
+
+    yield _make
+    app.dependency_overrides.clear()
+
+
+def test_send_message_429_when_rate_limited(make_client, fake_redis, monkeypatch):
+    """M5-5：对话限流真实触发 429（阈值压到 1/分钟，不依赖默认值 30）。"""
+    # 只影响 limiter 调用点的 settings；security 模块持有原引用不受影响。
+    monkeypatch.setattr(
+        "app.core.config.get_settings", lambda: Settings(rate_limit_chat=1)
+    )
+    # 桩掉 LLM 服务：正常路径下发 done 事件即可，避免真实 provider/DB 依赖。
+    class _StubService:
+        async def stream_reply(self, session, ctx, session_id, content):
+            yield {"type": "done"}
+
+    monkeypatch.setattr(chat_router, "ChatService", _StubService)
+
+    api = make_client(FakeSession(users=[make_user()]))
+    headers = {"Authorization": f"Bearer {create_access_token('t1', 'u1', 'admin')}"}
+    resp1 = api.post(
+        "/api/v1/chat/sessions/s1/messages",
+        headers=headers,
+        json={"content": "hi"},
+    )
+    assert resp1.status_code == 200  # 未超限正常走 SSE 流
+    assert "done" in resp1.text
+    resp2 = api.post(
+        "/api/v1/chat/sessions/s1/messages",
+        headers=headers,
+        json={"content": "hi"},
+    )
+    assert resp2.status_code == 429
+    assert resp2.json()["detail"] == "对话过于频繁，请稍后再试"

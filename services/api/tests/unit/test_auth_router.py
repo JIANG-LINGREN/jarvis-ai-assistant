@@ -1,15 +1,24 @@
 import time
 
+import fakeredis.aioredis
 import jwt as pyjwt
 import pytest
 from fakes import FakeSession, make_refresh_token, make_user
 from fastapi.testclient import TestClient
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.db import get_db_session
 from app.core.security import create_access_token, decode_access_token
 from app.main import app
 from app.modules.admin.models import AuditLog
+
+
+@pytest.fixture(autouse=True)
+def fake_redis(monkeypatch):
+    """M5-5 起 login 走限流：每个用例替换为独立的 FakeRedis，避免触碰真实 Redis。"""
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("app.core.redis.get_redis", lambda: redis)
+    return redis
 
 
 @pytest.fixture
@@ -221,3 +230,18 @@ def test_me_rejects_inactive_user(make_client):
     api = make_client(FakeSession(users=[make_user(is_active=False)]))
     resp = api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
+
+
+def test_login_429_when_rate_limited(make_client, monkeypatch):
+    """M5-5：登录限流真实触发 429（阈值压到 1/分钟，不依赖默认值 5）。"""
+    # 只影响调用点内 `from app.core.config import get_settings` 的 limiter；
+    # security 模块持有原引用，token 签发/校验不受影响。
+    monkeypatch.setattr(
+        "app.core.config.get_settings", lambda: Settings(rate_limit_login=1)
+    )
+    api = make_client(FakeSession(users=[make_user()]))
+    payload = {"email": "admin@acme.com", "password": "password123"}
+    assert api.post("/api/v1/auth/login", json=payload).status_code == 200  # 未超限正常走
+    resp = api.post("/api/v1/auth/login", json=payload)
+    assert resp.status_code == 429
+    assert resp.json()["detail"] == "请求过于频繁，请稍后再试"

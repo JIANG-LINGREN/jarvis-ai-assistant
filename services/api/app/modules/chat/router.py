@@ -1,7 +1,7 @@
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,6 +71,14 @@ async def send_message(
     session_id: str, body: SendMessageRequest, ctx: TenantDep
 ) -> StreamingResponse:
     """SSE 流式对话。事件：delta / citations / tool / done / error"""
+    # M5-5：对话限流（Redis 固定窗口，按租户+用户）；在 SSE 流启动前拦截，
+    # 生成器结构不受影响。Redis 不可用时 allow 抛错 → 500，拒绝服务优于放开。
+    from app.core.limiter import get_chat_limiter
+    from app.core.redis import get_redis
+
+    limiter = get_chat_limiter(get_redis())
+    if not await limiter.allow(f"{ctx.tenant_id}:{ctx.user_id}:chat"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "对话过于频繁，请稍后再试")
 
     async def event_stream():
         # 流专用 session：yield-dependency 的 teardown 发生在 SSE 生成器启动之前，

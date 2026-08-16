@@ -37,7 +37,9 @@ def test_login_returns_token_pair(client):
     body = resp.json()
     assert body["token_type"] == "bearer"
     assert decode_access_token(body["access_token"])["tenant_id"] == "t1"
-    assert len(fake.added) == 1  # refresh token persisted
+    # M5-1 起 write_audit 生效：login 落 refresh token + audit log 各一条
+    assert len(fake.added) == 2
+    assert any(type(obj).__name__ == "AuditLog" for obj in fake.added)
 
 
 def test_login_wrong_password_returns_401(client):

@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.health import check_dependencies
 from app.core.logging import get_logger, setup_logging
 from app.core.metrics import REQUEST_COUNT, REQUEST_LATENCY
+from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import router as auth_router
 from app.modules.chat.router import router as chat_router
 from app.modules.kb.router import router as kb_router
@@ -80,3 +81,4 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(chat_router, prefix="/api/v1")
 app.include_router(kb_router, prefix="/api/v1")
 app.include_router(tools_router, prefix="/api/v1")
+app.include_router(admin_router, prefix="/api/v1")

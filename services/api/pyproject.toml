@@ -42,6 +42,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-q --cov=app --cov-report=term-missing --cov-fail-under=80"
+markers = ["integration: requires live Postgres/Redis service containers"]
 
 [tool.ruff]
 line-length = 100

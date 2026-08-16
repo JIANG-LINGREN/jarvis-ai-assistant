@@ -68,7 +68,7 @@ async def list_messages(
 
 @router.post("/sessions/{session_id}/messages")
 async def send_message(
-    session_id: str, body: SendMessageRequest, ctx: TenantDep
+    session_id: str, body: SendMessageRequest, ctx: TenantDep, session: SessionDep
 ) -> StreamingResponse:
     """SSE 流式对话。事件：delta / citations / tool / done / error"""
     # M5-5：对话限流（Redis 固定窗口，按租户+用户）；在 SSE 流启动前拦截，
@@ -83,6 +83,14 @@ async def send_message(
             status.HTTP_429_TOO_MANY_REQUESTS, "对话过于频繁，请稍后再试",
             headers={"Retry-After": str(limiter.window_seconds)},
         )
+
+    # I-1 归属校验前置（spec 契约：越权/不存在 → HTTP 404）：必须放在
+    # StreamingResponse 之外、provider 构造之前。若放在生成器内，未配置 LLM 时
+    # ChatService() 构造抛 RuntimeError 会先于归属校验，跨租户消息退化成 SSE
+    # error 事件，丢失 404 契约。service.stream_reply 内保留同一校验作纵深防御。
+    chat_session = await session.get(ChatSession, session_id)
+    if chat_session is None or chat_session.tenant_id != ctx.tenant_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "session not found")
 
     async def event_stream():
         # 流专用 session：yield-dependency 的 teardown 发生在 SSE 生成器启动之前，

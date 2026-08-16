@@ -8,6 +8,7 @@ from app.core.db import get_db_session
 from app.core.security import create_access_token
 from app.main import app
 from app.modules.chat import router as chat_router
+from app.modules.chat.models import ChatSession
 
 
 @pytest.fixture
@@ -41,7 +42,11 @@ def test_send_message_429_when_rate_limited(make_client, fake_redis, monkeypatch
 
     monkeypatch.setattr(chat_router, "ChatService", _StubService)
 
-    api = make_client(FakeSession(users=[make_user()]))
+    # I-1：pre-stream 归属校验要求 fake 中有属于当前用户的会话（否则 404）
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(id="s1", tenant_id="t1", user_id="u1")],
+    ))
     # token 必须先于 pin 时钟签发：pyjwt 用真实时钟校验 exp/iat，
     # pin 后的 iat 会落在过去 → 判过期 401
     token = create_access_token("t1", "u1", "admin")
@@ -62,3 +67,32 @@ def test_send_message_429_when_rate_limited(make_client, fake_redis, monkeypatch
     )
     assert resp2.status_code == 429
     assert resp2.json()["detail"] == "对话过于频繁，请稍后再试"
+
+
+def test_send_message_cross_tenant_404_before_provider(make_client, fake_redis):
+    """I-1：pre-stream 归属校验先于 provider 构造——跨租户/不存在会话 → HTTP 404。
+
+    故意不 monkeypatch provider：404 在校验处短路，ChatService() 根本不会被
+    构造，因此本测试在有/无 LLM 配置的环境下结果一致（不会因 provider 构造
+    RuntimeError 退化成 SSE error 事件）。
+    """
+    token = create_access_token("t1", "u1", "admin")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 跨租户会话：fake 中该会话属于另一 tenant → 404
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(id="s1", tenant_id="t-other", user_id="u1")],
+    ))
+    resp = api.post(
+        "/api/v1/chat/sessions/s1/messages", headers=headers, json={"content": "hi"}
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "session not found"
+
+    # 会话不存在 → 同样 404（无 LLM 时也成立：校验发生在 provider 之前）
+    api = make_client(FakeSession(users=[make_user()]))
+    resp = api.post(
+        "/api/v1/chat/sessions/ghost/messages", headers=headers, json={"content": "hi"}
+    )
+    assert resp.status_code == 404

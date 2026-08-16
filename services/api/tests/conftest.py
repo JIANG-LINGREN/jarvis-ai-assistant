@@ -7,16 +7,25 @@
   完全不触库、不受本 conftest 影响。
 - 登录限流（5 次/分钟/IP+邮箱）不足以支撑整套用例的多角色登录，测试运行前把
   JARVIS_RATE_LIMIT_LOGIN 抬高为宽松值（仅测试进程内生效，不写 .env）。
+
+观测记录（M-5，勿改架构）：曾有一次运行中 3 个用例同时在 setup 阶段抛
+RuntimeError("Event loop is closed")，单独重跑与后续多轮全量均未复现，根因未定；
+本 conftest 保留「每用例前 dispose DB engine + 重置 Redis 客户端」的缓解措施，
+该措施与 tests/integration/test_kb.py 的既有处理方式一致。
 """
 
 import os
 import uuid
+from collections.abc import Callable
+from typing import Any
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
 # 注意：必须在 app 模块导入前抬高登录限流上限（get_settings 首次调用后即缓存）。
+# 已知限制：若 shell 已导出 JARVIS_RATE_LIMIT_LOGIN（或 .env 中已写），
+# setdefault 不会覆盖该值——此时仍以导出值为准（默认 5 次/分钟，可能 429）。
 os.environ.setdefault("JARVIS_RATE_LIMIT_LOGIN", "500")
 
 from app.core.config import get_settings  # noqa: E402
@@ -38,7 +47,12 @@ _CLEAN_TABLES = [
 
 
 def _test_db_url() -> str:
-    """测试库 URL。默认本机 5433 的 jarvis_test；可用 JARVIS_DATABASE_URL 覆盖。"""
+    """安全阀报错信息中展示的推荐命令。
+
+    注意：此默认值只在错误信息里出现，并不会真正生效——若运行环境缺失
+    JARVIS_DATABASE_URL，get_settings() 会回落到 .env 的 dev 库 jarvis，
+    _ensure_test_db() 直接报错拒绝运行（这正是安全阀的设计意图）。
+    """
     return os.environ.get(
         "JARVIS_DATABASE_URL",
         "postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test",
@@ -69,8 +83,11 @@ def _ensure_test_db() -> None:
     url = get_settings().database_url
     if not url.rstrip("/").endswith("/jarvis_test"):
         raise RuntimeError(
-            f"集成测试只允许连接独立测试库 jarvis_test，当前 database_url={url!r}。"
-            f"请以 JARVIS_DATABASE_URL={_test_db_url()} 运行，"
+            f"集成测试只允许连接独立测试库 jarvis_test，当前 database_url={url!r}。\n"
+            f"正确运行命令（本机 PG 端口 5433）：\n"
+            f"  cd services/api\n"
+            f"  JARVIS_DATABASE_URL={_test_db_url()} "
+            "../../.venv/Scripts/python -m pytest tests/integration -v --no-cov\n"
             "切勿让集成测试连到 dev 库 jarvis（clean_state 会 TRUNCATE 全部业务表）。"
         )
 
@@ -122,3 +139,37 @@ async def seeded_tenant() -> str:
                        display_name=role.title(), role=role))
         await s.commit()
         return tid
+
+
+@pytest_asyncio.fixture
+async def login(app_client) -> Callable:
+    """登录助手（M-3 下沉共享）：返回 (client, email, password) -> access_token。"""
+
+    async def _login(client, email: str, password: str) -> str:
+        r = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert r.status_code == 200
+        return r.json()["access_token"]
+
+    return _login
+
+
+@pytest_asyncio.fixture
+async def make_second_tenant(login, app_client) -> Callable:
+    """第二租户助手（M-3 下沉共享）：建第二租户 + admin 并登录。
+
+    返回 (tenant_id, Authorization headers)。
+    """
+
+    async def _make(email: str = "oa@t.com", password: str = "Other@12345") -> tuple[Any, dict]:
+        async with async_session_factory()() as s:
+            t2 = Tenant(name="OtherCo", slug=f"o-{uuid.uuid4().hex[:8]}", plan="enterprise")
+            s.add(t2)
+            await s.flush()
+            s.add(User(tenant_id=t2.id, email=email, password_hash=hash_password(password),
+                       display_name="OA", role="admin"))
+            await s.commit()
+            tid = t2.id
+        tok = await login(app_client, email, password)
+        return tid, {"Authorization": f"Bearer {tok}"}
+
+    return _make

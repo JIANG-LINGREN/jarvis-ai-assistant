@@ -1,8 +1,12 @@
 """KB 集成测试（真实 Postgres）：ingest → hybrid_search → delete 全链路。
 
-连接 dev 库（.env JARVIS_DATABASE_URL，本机 5433/jarvis）。documents 表对
-tenants/users 有真实外键，因此 fixture 以固定 id 建测试租户/用户并在清理时
-连同其 KB 数据一并删除（按外键顺序），不影响库内既有数据。
+必须连接独立测试库 jarvis_test 运行（M6-1 起 conftest 安全阀拒绝非测试库，
+TRUNCATE 会清空业务表，绝不允许连 dev 库 jarvis）：
+  cd services/api
+  JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test \
+    ../../.venv/Scripts/python -m pytest tests/integration -v --no-cov
+documents 表对 tenants/users 有真实外键，fixture 以固定 id 建测试租户/用户并
+在清理时连同其 KB 数据一并删除（按外键顺序）。
 """
 
 import pytest

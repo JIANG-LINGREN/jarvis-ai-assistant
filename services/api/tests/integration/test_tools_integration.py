@@ -1,8 +1,13 @@
 """Tools 集成测试（真实 Postgres）：send_email 落库 + demo_sales_query 查库。
 
-连接 dev 库（.env JARVIS_DATABASE_URL，本机 5433/jarvis）。outbox_emails/demo_sales
-对 tenants 有真实外键，fixture 以固定 id 建测试租户/用户（含一个"其他租户"供隔离
-用例）并在清理时按外键顺序删除（outbox → demo_sales → users → tenants）。
+必须连接独立测试库 jarvis_test 运行（M6-1 起 conftest 安全阀拒绝非测试库，
+TRUNCATE 会清空业务表，绝不允许连 dev 库 jarvis）：
+  cd services/api
+  JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test \
+    ../../.venv/Scripts/python -m pytest tests/integration -v --no-cov
+outbox_emails/demo_sales 对 tenants 有真实外键，fixture 以固定 id 建测试租户/用户
+（含一个"其他租户"供隔离用例）并在清理时按外键顺序删除（outbox → demo_sales →
+users → tenants）。
 """
 
 import pytest

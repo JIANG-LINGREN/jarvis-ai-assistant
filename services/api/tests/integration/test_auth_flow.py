@@ -44,6 +44,10 @@ async def test_login_refresh_me_logout(app_client, seeded_tenant):
     r = await app_client.post("/api/v1/auth/logout", json={"refresh_token": new_refresh})
     assert r.status_code == 200
 
+    # 吊销闭环：logout 后回放同一 refresh → 401（M-2）
+    r = await app_client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh})
+    assert r.status_code == 401
+
 
 async def test_wrong_password_401(app_client, seeded_tenant):
     r = await app_client.post(

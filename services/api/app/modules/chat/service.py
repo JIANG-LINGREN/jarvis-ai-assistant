@@ -51,6 +51,9 @@ class ChatService:
         text = sanitize_input(user_text)
         sentiment = analyze_sentiment(text)
 
+        # 纵深防御（I-1）：router 已在流外做 pre-stream 归属校验（HTTP 404）。
+        # 此处并非不可达——stream 使用独立会话实例，两次校验之间数据可能变化
+        # （如会话被删），且 stream_reply 会被服务层单测直接调用。
         chat_session = await session.get(ChatSession, session_id)
         if chat_session is None or chat_session.tenant_id != ctx.tenant_id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "session not found")

@@ -17,42 +17,23 @@ import pytest
 from sqlalchemy import select
 
 from app.core.db import async_session_factory
-from app.core.security import hash_password
 from app.modules.admin.models import AuditLog
-from app.modules.auth.models import Tenant, User
+from app.modules.auth.models import User
 from app.modules.chat.models import ChatMessage, ChatSession
 from app.modules.kb.models import Document
 
 pytestmark = pytest.mark.integration
 
 
-async def _login(client, email: str, password: str) -> str:
-    r = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200
-    return r.json()["access_token"]
-
-
-async def _admin_headers(client) -> dict:
-    tok = await _login(client, "admin@t.com", "Admin@12345")
+async def _admin_headers(client, login) -> dict:
+    """当前租户 admin 的请求头（login 为 conftest 共享登录助手）。"""
+    tok = await login(client, "admin@t.com", "Admin@12345")
     return {"Authorization": f"Bearer {tok}"}
 
 
-async def _second_tenant_headers(client) -> dict:
-    """建第二个租户 + 其 admin，返回其请求头（供跨租户用例）。"""
-    async with async_session_factory()() as s:
-        t2 = Tenant(name="OtherCo", slug=f"o-{uuid.uuid4().hex[:8]}", plan="enterprise")
-        s.add(t2)
-        await s.flush()
-        s.add(User(tenant_id=t2.id, email="oa@t.com", password_hash=hash_password("Other@12345"),
-                   display_name="OA", role="admin"))
-        await s.commit()
-    tok = await _login(client, "oa@t.com", "Other@12345")
-    return {"Authorization": f"Bearer {tok}"}
-
-
-async def test_admin_pagination_boundaries(app_client, seeded_tenant):
+async def test_admin_pagination_boundaries(app_client, seeded_tenant, login):
     """分页边界：/admin/logs 越界参数 → 422；limit=0 → 空列表；limit=500 放行。"""
-    headers = await _admin_headers(app_client)
+    headers = await _admin_headers(app_client, login)
 
     for params in ({"limit": -1}, {"offset": -1}, {"limit": 501}):
         r = await app_client.get("/api/v1/admin/logs", headers=headers, params=params)
@@ -74,9 +55,9 @@ async def test_admin_pagination_boundaries(app_client, seeded_tenant):
     assert isinstance(r.json(), list)
 
 
-async def test_admin_user_crud_and_audit(app_client, seeded_tenant):
+async def test_admin_user_crud_and_audit(app_client, seeded_tenant, login, make_second_tenant):
     """管理 CRUD 全路径：创建+审计落点、重复 409、非法 role 400、改名、跨租户 404、空 body 400。"""
-    headers = await _admin_headers(app_client)
+    headers = await _admin_headers(app_client, login)
 
     # POST 创建 → 201，且同事务审计落点 admin.create_user
     r = await app_client.post("/api/v1/admin/users", headers=headers, json={
@@ -137,7 +118,7 @@ async def test_admin_user_crud_and_audit(app_client, seeded_tenant):
     assert r.status_code == 400
 
     # 跨租户：第二租户 admin 看不到、也改不了第一租户的用户
-    other_headers = await _second_tenant_headers(app_client)
+    _, other_headers = await make_second_tenant()
     r = await app_client.get("/api/v1/admin/users", headers=other_headers)
     assert r.status_code == 200
     assert all(u["id"] != uid for u in r.json())
@@ -151,9 +132,9 @@ async def test_admin_user_crud_and_audit(app_client, seeded_tenant):
     ("user@t.com", "User@123456"),
     ("analyst@t.com", "Analyst@123456"),
 ])
-async def test_admin_403_matrix(app_client, seeded_tenant, email, password):
+async def test_admin_403_matrix(app_client, seeded_tenant, login, email, password):
     """403 矩阵：analyst 与 user 角色对全部 5 个 admin 端点 → 403。"""
-    tok = await _login(app_client, email, password)
+    tok = await login(app_client, email, password)
     h = {"Authorization": f"Bearer {tok}"}
 
     r = await app_client.get("/api/v1/admin/users", headers=h)
@@ -170,10 +151,10 @@ async def test_admin_403_matrix(app_client, seeded_tenant, email, password):
     assert r.status_code == 403
 
 
-async def test_audit_trail_login_and_kb(app_client, seeded_tenant):
+async def test_audit_trail_login_and_kb(app_client, seeded_tenant, login):
     """审计落点完整性：auth.login / auth.login_failed / kb.upload / kb.delete。"""
     # 登录成功 → auth.login（action 与 actor_id 正确）
-    await _login(app_client, "admin@t.com", "Admin@12345")
+    await login(app_client, "admin@t.com", "Admin@12345")
 
     # 登录失败（正确用户、错误密码）→ auth.login_failed（detail 含 email）
     r = await app_client.post(
@@ -195,7 +176,7 @@ async def test_audit_trail_login_and_kb(app_client, seeded_tenant):
         assert failed_row.detail == {"email": "admin@t.com"}
 
     # KB 上传与删除 → kb.upload / kb.delete 审计（kb 路由已埋点，直接断言）
-    tok = await _login(app_client, "admin@t.com", "Admin@12345")
+    tok = await login(app_client, "admin@t.com", "Admin@12345")
     h = {"Authorization": f"Bearer {tok}"}
     r = await app_client.post(
         "/api/v1/kb/documents", headers=h,
@@ -222,10 +203,10 @@ async def test_audit_trail_login_and_kb(app_client, seeded_tenant):
     assert by_action["kb.delete"] == doc_id
 
 
-async def test_dashboard_stats_window_and_counts(app_client, seeded_tenant):
+async def test_dashboard_stats_window_and_counts(app_client, seeded_tenant, login):
     """stats 正确性：7 天窗口（8 天前数据不计入）、tokens_used=NULL 被 sum 忽略、
     documents 只计 status=ready、users 全量计数。"""
-    headers = await _admin_headers(app_client)
+    headers = await _admin_headers(app_client, login)
     tid = seeded_tenant
     now = datetime.now(UTC)
 

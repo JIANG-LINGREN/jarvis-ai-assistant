@@ -41,10 +41,24 @@ class FakeResult:
 class FakeSession:
     """Routes async execute() by table name so repository queries return preloaded rows."""
 
-    def __init__(self, users: list | None = None, tokens: list | None = None) -> None:
+    def __init__(
+        self,
+        users: list | None = None,
+        tokens: list | None = None,
+        sessions: list | None = None,
+    ) -> None:
         self.users = list(users or [])
         self.tokens = list(tokens or [])
+        # chat_sessions：供 chat router 的 pre-stream 归属校验（session.get）使用
+        self.sessions = list(sessions or [])
         self.added: list = []
+
+    async def get(self, model, pk):
+        if getattr(model, "__tablename__", None) == "chat_sessions":
+            for s in self.sessions:
+                if s.id == pk:
+                    return s
+        return None
 
     def add(self, obj) -> None:
         self.added.append(obj)

@@ -27,9 +27,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U jarvis -d jarvis"
           --health-interval 5s --health-timeout 3s --health-retries 10
-      # Redis is intentional scaffolding for the future integration test suite
-      # (tests/integration/ is empty today): it keeps the service contract
-      # wired so the suite can be added later without touching this workflow.
+      # Redis backs the login/chat rate limiters; integration tests hit them,
+      # so the service must stay provisioned.
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
@@ -60,6 +59,31 @@ jobs:
         run: |
           alembic upgrade head
           alembic check
+      # 集成测试（M6-1）：独立测试库 jarvis_test。conftest 安全阀拒绝非测试库，
+      # 因此必须先建库再迁移。JARVIS_RATE_LIMIT_LOGIN 由 conftest setdefault 抬升。
+      - name: Integration tests (jarvis_test)
+        env:
+          JARVIS_DATABASE_URL: postgresql+asyncpg://jarvis:jarvis@localhost:5432/jarvis_test
+          JARVIS_REDIS_URL: redis://localhost:6379/0
+        run: |
+          python - <<'PY'
+          import asyncio
+
+          import asyncpg
+
+          async def main():
+              conn = await asyncpg.connect(
+                  host="localhost", port=5432, user="jarvis", password="jarvis",
+                  database="postgres",
+              )
+              if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = 'jarvis_test'"):
+                  await conn.execute("CREATE DATABASE jarvis_test")
+              await conn.close()
+
+          asyncio.run(main())
+          PY
+          alembic upgrade head
+          pytest tests/integration -q --no-cov
 
   frontend:
     runs-on: ubuntu-latest

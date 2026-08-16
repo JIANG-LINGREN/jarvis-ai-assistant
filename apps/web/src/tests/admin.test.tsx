@@ -133,4 +133,30 @@ describe('Admin 管理控制台 · M5-3', () => {
     expect(selfBtn).toHaveAttribute('title', '不能停用自己')
     expect(screen.getByRole('button', { name: '○ 停用' })).not.toBeDisabled()
   })
+
+  it('patch 进行中：busyId 锁全表（含他行按钮 disabled），完成后复位可点', async () => {
+    // deferred promise：手动控制 patch 的 pending 窗口
+    let resolvePatch!: (v: { ok: boolean }) => void
+    apiMock.patch.mockImplementationOnce(
+      () => new Promise((res) => { resolvePatch = res }),
+    )
+    render(<Admin />)
+
+    const btn = await screen.findByRole('button', { name: '○ 停用' })
+    fireEvent.click(btn)
+
+    // pending：该行按钮立即 disabled（busyId 已置位）
+    expect(btn).toBeDisabled()
+    // 全表锁定：me 行（本来 disabled）+ 被点行 = 恰好 2 个禁用按钮
+    const disabled = document.querySelectorAll('button[disabled]')
+    expect(disabled.length).toBe(2)
+
+    resolvePatch({ ok: true })
+    // 完成后：busyId 复位，u2 行按钮恢复可点并翻转状态
+    await waitFor(() => {
+      const enabled = document.querySelectorAll('button:not([disabled])')
+      expect([...enabled].some((b) => b.textContent === '● 启用')).toBe(true)
+    })
+    expect(screen.queryByRole('button', { name: '○ 停用' })).not.toBeInTheDocument()
+  })
 })

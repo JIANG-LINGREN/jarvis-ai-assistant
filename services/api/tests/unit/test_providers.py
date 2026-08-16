@@ -384,6 +384,61 @@ async def test_provider_flushes_tool_buf_on_done_without_finish_reason():
 
 
 @respx.mock
+async def test_provider_skips_malformed_json_chunk():
+    """非法 JSON 的 data: 行被跳过，流继续（不 500、不吞后续事件）。"""
+    respx.post("https://llm.test/v1/chat/completions").mock(
+        return_value=Response(
+            200,
+            content=b"".join([
+                _chunk({
+                    "choices": [{"delta": {"content": "a"}, "finish_reason": None}],
+                    "usage": None,
+                }),
+                b"data: {not-json\n\n",
+                _chunk({
+                    "choices": [{"delta": {"content": "b"}, "finish_reason": None}],
+                    "usage": None,
+                }),
+                _chunk({
+                    "choices": [{"delta": {}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                }),
+                b"data: [DONE]\n\n",
+            ]),
+        ),
+    )
+    provider = OpenAICompatProvider(base_url="https://llm.test/v1", api_key="k", model="m")
+    events = [ev async for ev in provider.chat_stream([{"role": "user", "content": "hi"}])]
+    assert [e.delta for e in events if e.delta] == ["a", "b"]
+    assert events[-1].kind == "done"
+    assert events[-1].usage == {"prompt_tokens": 1, "completion_tokens": 1}
+
+
+def test_get_llm_provider_raises_when_not_configured(monkeypatch):
+    """LLM 未配置（JARVIS_LLM_BASE_URL/API_KEY 为空）→ 构造 provider 必须失败（fail closed）。"""
+    from app.core.config import Settings
+    from app.modules.chat import providers
+
+    monkeypatch.setattr(providers, "get_settings", lambda: Settings())
+    with pytest.raises(RuntimeError, match="JARVIS_LLM_BASE_URL"):
+        providers.get_llm_provider()
+
+
+def test_get_llm_provider_returns_openai_compat_when_configured(monkeypatch):
+    from app.core.config import Settings
+    from app.modules.chat import providers
+
+    monkeypatch.setattr(
+        providers, "get_settings",
+        lambda: Settings(llm_base_url="https://llm.test/v1", llm_api_key="k"),
+    )
+    provider = providers.get_llm_provider()
+    assert isinstance(provider, OpenAICompatProvider)
+    assert provider.base_url == "https://llm.test/v1"
+    assert provider.api_key == "k"
+
+
+@respx.mock
 async def test_provider_flushes_tool_buf_on_stop_finish_reason():
     respx.post("https://llm.test/v1/chat/completions").mock(
         return_value=Response(

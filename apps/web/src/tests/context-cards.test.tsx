@@ -93,4 +93,26 @@ describe('ContextCards · M4-5 图表数据可视化回归', () => {
     expect(screen.getByText('执行销售查询后，图表将在此呈现')).toBeInTheDocument()
     expect(echartsInit).not.toHaveBeenCalled()
   })
+
+  it('rows 存在但 summary 缺失（异常 payload）：不崩溃，回落占位文案', () => {
+    // 回归：summary.total_revenue.toLocaleString() 曾直接解引用——summary 缺失时抛 TypeError
+    useChatStore.setState({
+      toolResults: [{
+        name: 'demo_sales_query',
+        result: {
+          rows: [
+            { month: 1, product: 'A', region: '华东', units: 10, revenue: 100 },
+            { month: 2, product: 'B', region: '华东', units: 20, revenue: 200 },
+          ],
+          truncated: false,
+          // 无 summary 字段：后端异常/演进中的旧缓存
+        },
+      }],
+    })
+    render(<ContextCards />)
+    expect(screen.getByText('执行销售查询后，图表将在此呈现')).toBeInTheDocument()
+    expect(echartsInit).not.toHaveBeenCalled()
+    // 不应渲染依赖 summary 的统计行（缺失时无 "总计收入"）
+    expect(screen.queryByText(/总计收入/)).not.toBeInTheDocument()
+  })
 })

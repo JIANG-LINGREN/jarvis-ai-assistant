@@ -37,6 +37,12 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self._rows[0] if self._rows else None
 
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self._rows
+
 
 class FakeSession:
     """Routes async execute() by table name so repository queries return preloaded rows."""
@@ -46,11 +52,14 @@ class FakeSession:
         users: list | None = None,
         tokens: list | None = None,
         sessions: list | None = None,
+        messages: list | None = None,
     ) -> None:
         self.users = list(users or [])
         self.tokens = list(tokens or [])
         # chat_sessions：供 chat router 的 pre-stream 归属校验（session.get）使用
         self.sessions = list(sessions or [])
+        # chat_messages：供 chat router 的 list_messages（execute）使用
+        self.messages = list(messages or [])
         self.added: list = []
 
     async def get(self, model, pk):
@@ -64,14 +73,32 @@ class FakeSession:
         self.added.append(obj)
 
     async def flush(self) -> None:
-        pass
+        # 真实会话的 Python 侧默认值（id/title/时间戳）在 flush 时落——此处复刻，
+        # 供 create_session 的 SessionOut 序列化使用（无真实 DB 时的等价物）
+        for obj in self.added:
+            if getattr(obj, "__tablename__", None) == "chat_sessions":
+                if obj.id is None:
+                    obj.id = "s-new"
+                if obj.title is None:
+                    obj.title = "新会话"
+                if obj.created_at is None:
+                    obj.created_at = datetime.now(UTC)
+                if obj.updated_at is None:
+                    obj.updated_at = datetime.now(UTC)
+
+    async def refresh(self, obj):
+        return obj
 
     async def commit(self) -> None:
-        pass
+        await self.flush()
 
     async def execute(self, stmt):
         text = str(stmt)
-        if "users" in text:
+        if "chat_messages" in text:
+            rows = self.messages
+        elif "chat_sessions" in text:
+            rows = self.sessions
+        elif "users" in text:
             rows = self.users
         elif "refresh_tokens" in text:
             rows = self.tokens

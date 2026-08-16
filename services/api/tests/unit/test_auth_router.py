@@ -3,7 +3,7 @@ import time
 import fakeredis.aioredis
 import jwt as pyjwt
 import pytest
-from fakes import FakeSession, make_refresh_token, make_user
+from fakes import FakeResult, FakeSession, make_refresh_token, make_user
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
@@ -151,6 +151,53 @@ def test_refresh_writes_audit_log(client):
     assert audits[0].action == "auth.refresh"
     assert audits[0].actor_id == "u1"
     assert audits[0].resource_id == "u1"
+
+
+def test_refresh_with_garbage_access_token_does_not_crash(make_client, monkeypatch):
+    """M5-2：刷新成功后 pair.access_token 是垃圾 JWT → 解码防御性失败，不写审计、
+    不 500——refresh 是外部可控入口，解码失败不得击穿成 500。"""
+    from app.modules.auth.schemas import TokenPair
+    from app.modules.auth.service import AuthService
+
+    class _PairService:
+        async def refresh(self, session, refresh_token):
+            return TokenPair(
+                access_token="garbage-not-a-jwt",
+                refresh_token="new-raw-token",
+            )
+
+    # 路由内 `AuthService()` 解析自 service 模块的导入——打桩其定义处
+    monkeypatch.setattr(AuthService, "refresh", _PairService.refresh)
+    fake = FakeSession(users=[make_user()])
+    api = make_client(fake)
+    resp = api.post("/api/v1/auth/refresh", json={"refresh_token": "anything"})
+    assert resp.status_code == 200
+    assert resp.json()["access_token"] == "garbage-not-a-jwt"
+    # 垃圾 access token 解码失败 → payload=None → 不写 auth.refresh 审计
+    assert not any(isinstance(o, AuditLog) for o in fake.added)
+
+
+def test_me_returns_401_when_user_missing(make_client):
+    """/me：token 有效但用户已不存在 → 401 user missing（不泄漏用户状态差异）。"""
+
+    class _VanishingSession(FakeSession):
+        """第一次 execute（get_current_user）返回用户；第二次（/me 内）返回空。"""
+
+        def __init__(self):
+            super().__init__(users=[make_user()])
+            self.calls = 0
+
+        async def execute(self, stmt):
+            self.calls += 1
+            if self.calls >= 2:
+                return FakeResult([])
+            return await super().execute(stmt)
+
+    token = create_access_token("t1", "u1", "admin")
+    api = make_client(_VanishingSession())
+    resp = api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "user missing"
 
 
 def test_logout_revokes_token(client):

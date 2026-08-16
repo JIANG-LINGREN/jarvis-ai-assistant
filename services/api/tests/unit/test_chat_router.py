@@ -1,5 +1,8 @@
+from datetime import UTC, datetime
+
 import fakeredis.aioredis
 import pytest
+from fastapi import HTTPException
 from fakes import FakeSession, make_user
 from fastapi.testclient import TestClient
 
@@ -8,7 +11,7 @@ from app.core.db import get_db_session
 from app.core.security import create_access_token
 from app.main import app
 from app.modules.chat import router as chat_router
-from app.modules.chat.models import ChatSession
+from app.modules.chat.models import ChatMessage, ChatSession
 
 
 @pytest.fixture
@@ -96,3 +99,111 @@ def test_send_message_cross_tenant_404_before_provider(make_client, fake_redis):
         "/api/v1/chat/sessions/ghost/messages", headers=headers, json={"content": "hi"}
     )
     assert resp.status_code == 404
+
+
+def test_create_session_returns_new_session(make_client, fake_redis):
+    api = make_client(FakeSession(users=[make_user()]))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.post(
+        "/api/v1/chat/sessions",
+        headers={"Authorization": f"Bearer {token}"},
+        json={},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == "s-new"  # FakeSession.flush 派发的 id
+    assert body["title"] == "新会话"
+    assert body["created_at"] is not None
+
+
+def test_list_sessions_returns_owned_sessions(make_client, fake_redis):
+    created = datetime.now(UTC)
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(
+            id="s1", tenant_id="t1", user_id="u1",
+            title="我的会话", created_at=created, updated_at=created,
+        )],
+    ))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.get(
+        "/api/v1/chat/sessions", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["id"] == "s1"
+    assert body[0]["title"] == "我的会话"
+
+
+def test_list_messages_returns_messages(make_client, fake_redis):
+    created = datetime.now(UTC)
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(
+            id="s1", tenant_id="t1", user_id="u1",
+            title="t", created_at=created, updated_at=created,
+        )],
+        messages=[ChatMessage(
+            id="m1", session_id="s1", tenant_id="t1",
+            role="user", content="你好", created_at=created,
+        )],
+    ))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.get(
+        "/api/v1/chat/sessions/s1/messages",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["content"] == "你好"
+    assert body[0]["role"] == "user"
+
+
+def test_send_message_streams_error_event_for_http_exception(make_client, fake_redis, monkeypatch):
+    """流内抛 HTTPException → SSE error 事件带 detail，HTTP 层仍 200（SSE 语义）。"""
+
+    class _FailingService:
+        async def stream_reply(self, session, ctx, session_id, content):
+            raise HTTPException(400, "工具参数错误")
+            yield  # unreachable: 保持 async generator 协议（协议要求流式产出）
+
+    monkeypatch.setattr(chat_router, "ChatService", _FailingService)
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(id="s1", tenant_id="t1", user_id="u1")],
+    ))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.post(
+        "/api/v1/chat/sessions/s1/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"content": "hi"},
+    )
+    assert resp.status_code == 200
+    assert '"type": "error"' in resp.text
+    assert "工具参数错误" in resp.text
+
+
+def test_send_message_streams_generic_error_without_leak(make_client, fake_redis, monkeypatch):
+    """流内未知异常 → SSE error 事件为通用文案（不泄漏 provider/SQL 细节）。"""
+
+    class _BoomService:
+        async def stream_reply(self, session, ctx, session_id, content):
+            raise RuntimeError("llm crashed with secret detail")
+            yield  # unreachable: 保持 async generator 协议
+
+    monkeypatch.setattr(chat_router, "ChatService", _BoomService)
+    api = make_client(FakeSession(
+        users=[make_user()],
+        sessions=[ChatSession(id="s1", tenant_id="t1", user_id="u1")],
+    ))
+    token = create_access_token("t1", "u1", "admin")
+    resp = api.post(
+        "/api/v1/chat/sessions/s1/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"content": "hi"},
+    )
+    assert resp.status_code == 200
+    assert "服务异常，请稍后重试" in resp.text
+    assert "secret detail" not in resp.text

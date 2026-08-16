@@ -1,5 +1,8 @@
 from datetime import UTC, datetime
 
+import pytest
+from fastapi import HTTPException
+
 from app.core.tenant import TenantContext
 from app.modules.admin.models import AuditLog
 from app.modules.chat.models import ChatMessage, ChatSession
@@ -190,3 +193,181 @@ async def test_stream_reply_audits_successful_tool_run():
     assert audits[0].tenant_id == "t1"
     assert audits[0].actor_id == "u1"
     assert audits[0].detail == {"name": "get_time", "args": {}}
+
+
+# ---------- M6-2：服务层缺失分支 ----------
+
+
+class OtherTenantSession(FakeSession):
+    """get 返回属于其他租户的会话（跨租户访问用例）。"""
+
+    async def get(self, model, pk):
+        if model is ChatSession and pk == self.session_id:
+            return ChatSession(id=self.session_id, tenant_id="t-other", user_id="u1")
+        return None
+
+
+async def test_stream_reply_404_when_session_missing_or_wrong_tenant():
+    """纵深防御（I-1）：流内会话归属校验——会话不存在或跨租户 → HTTPException 404。"""
+    # 会话不存在
+    session = FakeSession(session_id="s1")
+    service = ChatService(provider=RecordingProvider())
+    with pytest.raises(HTTPException) as exc_info:
+        async for _ in service.stream_reply(session, _ctx(), "ghost", "你好"):
+            pass
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "session not found"
+
+    # 跨租户会话
+    session = OtherTenantSession(session_id="s-other")
+    service = ChatService(provider=RecordingProvider())
+    with pytest.raises(HTTPException) as exc_info:
+        async for _ in service.stream_reply(session, _ctx(), "s-other", "你好"):
+            pass
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "session not found"
+
+
+async def test_stream_reply_includes_citations_and_kb_context(monkeypatch):
+    """KB 就绪 + 检索命中 → citations 事件先于 delta，system prompt 注入引用来源。"""
+    session = FakeSession()
+    provider = RecordingProvider()
+    service = ChatService(provider=provider)
+
+    async def _ready(s, t):
+        return True
+
+    async def _search(s, t, q, top_k):
+        return [{"document_title": "员工手册", "snippet": "年假满一年 5 天"}]
+
+    monkeypatch.setattr("app.modules.chat.service.has_ready_documents", _ready)
+    monkeypatch.setattr("app.modules.chat.service.hybrid_search", _search)
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "年假几天")]
+
+    cites = [ev for ev in events if ev["type"] == "citations"]
+    assert len(cites) == 1
+    assert cites[0]["items"] == [{"document_title": "员工手册", "snippet": "年假满一年 5 天"}]
+    # citations 事件必须早于任何 delta
+    assert events.index(cites[0]) < next(
+        i for i, ev in enumerate(events) if ev["type"] == "delta"
+    )
+    system_msg = provider.received_messages[0]
+    assert system_msg["role"] == "system"
+    assert "员工手册" in system_msg["content"]
+    assistant = [m for m in session.messages if m.role == "assistant"][0]
+    assert assistant.citations == [{"document_title": "员工手册", "snippet": "年假满一年 5 天"}]
+
+
+async def test_stream_reply_kb_not_ready_no_citations(monkeypatch):
+    """KB 未就绪 → 无 citations 事件，system prompt 不含引用。"""
+    session = FakeSession()
+    provider = RecordingProvider()
+    service = ChatService(provider=provider)
+
+    async def _not_ready(s, t):
+        return False
+
+    monkeypatch.setattr("app.modules.chat.service.has_ready_documents", _not_ready)
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "你好")]
+
+    assert not any(ev["type"] == "citations" for ev in events)
+    # system prompt 不含知识库引用注入
+    assert "以下是企业知识库" not in provider.received_messages[0]["content"]
+
+
+class UnknownToolProvider(RecordingProvider):
+    """每轮都请求不存在于注册表的工具名。"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.round_messages: list[list[dict]] = []
+
+    async def chat_stream(self, messages, tools):
+        self.round_messages.append(list(messages))
+        yield LLMStreamEvent(
+            kind="tool_call",
+            tool_call=ToolCall(id="call_x", name="ghost_tool", arguments={}),
+        )
+        yield LLMStreamEvent(kind="done", usage=self.usage)
+
+
+async def test_stream_reply_unknown_tool_backfills_message_without_event():
+    """未知工具：不产生 tool 事件（无 spec 可查），仅回填 'unknown tool' 消息供 LLM 自纠。"""
+    session = FakeSession()
+    provider = UnknownToolProvider()
+    service = ChatService(provider=provider)
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "调用不存在的工具")]
+
+    # 未知工具不产生 tool 事件（无 spec 可查）
+    assert not any(ev["type"] == "tool" for ev in events)
+    # 每轮请求后回填一条 'unknown tool'，下一轮请求带上（末轮看到前 3 轮的回填）
+    tool_msgs = [m for m in provider.round_messages[-1] if m["role"] == "tool"]
+    assert len(tool_msgs) == 3
+    assert all(m["tool_call_id"] == "call_x" for m in tool_msgs)
+    assert all(m["content"] == "unknown tool" for m in tool_msgs)
+
+
+class FailingToolProvider(RecordingProvider):
+    """请求合法工具但参数非法（calculator 空表达式）→ handler 抛 ValueError。"""
+
+    async def chat_stream(self, messages, tools):
+        yield LLMStreamEvent(
+            kind="tool_call",
+            tool_call=ToolCall(id="call_1", name="calculator", arguments={"expression": ""}),
+        )
+        yield LLMStreamEvent(kind="done", usage=self.usage)
+
+
+async def test_stream_reply_tool_error_emits_error_event_and_fallback_text():
+    """工具执行异常：tool error 事件携带消息；无有效输出 → 兜底文案。"""
+    session = FakeSession()
+    service = ChatService(provider=FailingToolProvider())
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "帮我算一下")]
+
+    tool_events = [ev for ev in events if ev["type"] == "tool"]
+    # 每轮都是 running → error（失败后 LLM 继续请求 → 打满 4 轮上限）
+    assert len(tool_events) == 8
+    assert [ev["tool"]["status"] for ev in tool_events] == (
+        ["running", "error"] * 4
+    )
+    assert tool_events[1]["tool"]["name"] == "calculator"
+    assert "expression required" in tool_events[1]["tool"]["message"]
+    done = next(ev for ev in events if ev["type"] == "done")
+    assert done["content"] == "（未获得有效回复，请检查 LLM 配置。）"
+    assistant = [m for m in session.messages if m.role == "assistant"][0]
+    assert assistant.content == "（未获得有效回复，请检查 LLM 配置。）"
+
+
+class LoopToolProvider(RecordingProvider):
+    """每轮都请求工具 → 工具循环打满 4 轮上限后终止，不无限循环。"""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.rounds = 0
+
+    async def chat_stream(self, messages, tools):
+        self.rounds += 1
+        yield LLMStreamEvent(
+            kind="tool_call",
+            tool_call=ToolCall(id=f"call_{self.rounds}", name="get_time", arguments={}),
+        )
+        yield LLMStreamEvent(kind="done", usage=self.usage)
+
+
+async def test_stream_reply_tool_loop_hits_turn_limit():
+    """turn_limit=4：LLM 持续请求工具时第 4 轮后强制退出（防死循环），仍收尾 done。"""
+    session = FakeSession()
+    provider = LoopToolProvider()
+    service = ChatService(provider=provider)
+
+    events = [ev async for ev in service.stream_reply(session, _ctx(), "s1", "循环")]
+
+    assert provider.rounds == 4
+    done = next(ev for ev in events if ev["type"] == "done")
+    assert done["content"] == "（未获得有效回复，请检查 LLM 配置。）"
+    tool_done = [ev for ev in events if ev["type"] == "tool" and ev["tool"]["status"] == "done"]
+    assert len(tool_done) == 4

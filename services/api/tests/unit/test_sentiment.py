@@ -27,3 +27,29 @@ def test_urgent_positive_kept_positive():
 def test_now_precision():
     assert analyze_sentiment("现在就要").urgent
     assert not analyze_sentiment("现在是几点").urgent
+
+
+def test_positive_without_urgent_uses_enthusiastic_tone():
+    r = analyze_sentiment("系统做得太好了，非常满意！")
+    assert r.label == "positive"
+    assert not r.urgent
+    assert r.tone == "enthusiastic"
+
+
+def test_negative_uses_calm_tone():
+    r = analyze_sentiment("系统一直报错，太糟糕了")
+    assert r.label == "negative"
+    assert not r.urgent
+    assert r.tone == "calm"
+
+
+def test_urgent_english_words():
+    r = analyze_sentiment("this is urgent, please fix it asap immediately")
+    assert r.urgent
+    assert r.tone == "urgent"
+
+
+def test_negated_repeated_negative_words_counted_once_each():
+    # 「没问题」被否定不计；「报错」重复出现应计数为负面
+    r = analyze_sentiment("没问题，但报错报错")
+    assert r.label == "negative"

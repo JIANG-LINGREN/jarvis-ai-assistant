@@ -72,3 +72,67 @@ async def test_check_dependencies_reports_failures(monkeypatch):
     monkeypatch.setattr(health_mod, "get_redis", lambda: BrokenRedis())
     deps = await health_mod.check_dependencies()
     assert deps == {"database": False, "redis": False}
+
+
+async def test_check_dependencies_success(monkeypatch):
+    """DB 与 Redis 均正常 → 两项都报 True（探针各执行一次真实调用）。"""
+
+    class FakeConn:
+        """AsyncEngine.connect() 的 async context manager 等价物。"""
+
+        def __init__(self):
+            self.executed = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            self.executed.append(str(stmt))
+
+    class OKRedis:
+        async def ping(self):
+            return True
+
+    conn = FakeConn()
+
+    class _FakeEngine:
+        def connect(self):
+            return conn
+
+    monkeypatch.setattr(health_mod, "get_engine", lambda: _FakeEngine())
+    monkeypatch.setattr(health_mod, "get_redis", lambda: OKRedis())
+    deps = await health_mod.check_dependencies()
+    assert deps == {"database": True, "redis": True}
+    # 探针确实发了 SELECT 1，而非短路返回
+    assert any("SELECT 1" in s for s in conn.executed)
+
+
+def test_lifespan_startup_shutdown_runs():
+    """main.lifespan：TestClient 上下文管理器必须完整执行 startup 与 shutdown。"""
+    from contextlib import asynccontextmanager
+
+    import app.main as main_module
+
+    events = []
+    original = main_module.lifespan
+
+    @asynccontextmanager
+    async def recording_lifespan(app):
+        # 必须是 async generator（含 yield），asynccontextmanager 才能包装
+        events.append("start")
+        async with original(app):  # 委托原 lifespan：startup → yield → shutdown
+            events.append("inside")
+            yield
+        events.append("end")
+
+    main_module.app.router.lifespan_context = recording_lifespan
+    try:
+        with TestClient(app) as c:
+            assert c.get("/healthz").json() == {"status": "ok"}
+            assert events == ["start", "inside"]
+    finally:
+        main_module.app.router.lifespan_context = original
+    assert events == ["start", "inside", "end"]

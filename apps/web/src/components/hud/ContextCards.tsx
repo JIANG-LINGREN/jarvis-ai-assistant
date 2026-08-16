@@ -62,7 +62,8 @@ export default function ContextCards() {
       <GlassPanel className="flex-1 p-3">
         <div className="text-[10px] tracking-[0.3em] text-jarvis-blue">上下文数据 // DATA</div>
         <div className="mt-2 space-y-2" data-testid="context-data">
-          {rows.length > 0 && salesResult ? (
+          {/* summary 缺失（异常 payload）不得击穿：与 rows 一样按缺失处理，回落到占位文案 */}
+          {rows.length > 0 && salesResult?.summary ? (
             <>
               <SalesChart rows={rows} />
               {/* summary 为全量聚合（含被截断行），主路径必须走它；count 为全量行数，截断提示另行说明预览范围 */}

@@ -193,14 +193,17 @@ async def test_audit_trail_login_and_kb(app_client, seeded_tenant, login):
 
     async with async_session_factory()() as s:
         rows = (await s.execute(
-            select(AuditLog.action, AuditLog.resource_id).where(
+            select(AuditLog.action, AuditLog.resource_id, AuditLog.detail).where(
                 AuditLog.tenant_id == seeded_tenant,
                 AuditLog.action.in_(["kb.upload", "kb.delete"]),
             )
         )).all()
-        by_action = {action: resource_id for action, resource_id in rows}
-    assert by_action["kb.upload"] == doc_id
-    assert by_action["kb.delete"] == doc_id
+        by_action = {action: (resource_id, detail) for action, resource_id, detail in rows}
+    # kb.upload 必须携带 detail.filename（前端/审计分析依赖该字段）
+    assert by_action["kb.upload"][0] == doc_id
+    assert by_action["kb.upload"][1] == {"filename": "手册.md"}
+    assert by_action["kb.delete"][0] == doc_id
+    assert by_action["kb.delete"][1] is None  # 删除动作无 detail
 
 
 async def test_dashboard_stats_window_and_counts(app_client, seeded_tenant, login):

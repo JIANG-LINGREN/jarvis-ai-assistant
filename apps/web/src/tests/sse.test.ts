@@ -41,4 +41,23 @@ describe('streamChat SSE parsing', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('oops', { status: 500 })))
     await expect(streamChat('s1', 'hi', () => {})).rejects.toThrow('对话请求失败 (500)')
   })
+
+  it('multi-byte UTF-8 split across chunks reassembles without mojibake', async () => {
+    // 中文事件按单字节切分：TextDecoder(stream:true) 必须跨 chunk 重组成完整汉字
+    const event = 'data: {"type":"delta","content":"你好，贾维斯"}\n\n'
+    const bytes = new TextEncoder().encode(event)
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const b of bytes) controller.enqueue(new Uint8Array([b]))
+        controller.close()
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    })))
+    const seen: string[] = []
+    await streamChat('s1', 'hi', (ev) => seen.push(`${ev.type}:${ev.content}`))
+    expect(seen).toEqual(['delta:你好，贾维斯'])
+  })
 })

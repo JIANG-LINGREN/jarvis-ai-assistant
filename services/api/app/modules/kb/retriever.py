@@ -74,10 +74,10 @@ async def hybrid_search(
 
     return [
         {
-            "document_id": key[0],
-            "document_title": titles.get(key[0], "未知文档"),
+            "document_id": doc_id,
+            "document_title": titles.get(doc_id, "未知文档"),
             "snippet": content[:200],
             "score": round(score, 4),
         }
-        for (_, content), score in ranked
+        for (doc_id, content), score in ranked
     ]

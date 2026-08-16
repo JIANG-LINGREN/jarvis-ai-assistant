@@ -78,3 +78,10 @@ def test_chunk_length_capped_at_size():
     text = "a" * 40 + "。" + "b" * 90 + "。" + "c" * 10 + "。"
     chunks = chunk_text(text, size=100, overlap=20)
     _assert_invariants(chunks, 100, 20)
+
+
+def test_empty_or_whitespace_returns_empty_list():
+    # 空/纯空白输入不产生任何块（strip 后为空 → []，而非 [""]）
+    assert chunk_text("") == []
+    assert chunk_text("   \n\t  ") == []
+    assert chunk_text("\n\n\n") == []

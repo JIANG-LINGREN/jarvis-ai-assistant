@@ -22,7 +22,7 @@ cd apps/web && npm install
 
 ### 2.1 一键启动（推荐）
 
-Windows 直接执行 `scripts/start.bat`（Git Bash 用户先手动起数据库，再执行 `bash scripts/dev.sh`）。start.bat 依次完成：
+Windows 直接执行 `scripts/start.bat`（Git Bash 用户先手动起数据库 `docker compose -f infra/compose/docker-compose.yml up -d postgres redis`，再执行 `bash scripts/dev.sh`——dev.sh 只完成迁移+种子+启动后端，需另开终端 `cd apps/web && npm run dev` 启动前端）。start.bat 依次完成：
 
 1. `docker compose -f infra/compose/docker-compose.yml up -d postgres redis` —— 启动 PostgreSQL 16（pgvector）与 Redis 7，含健康检查；
 2. 在 `services/api` 下执行 `alembic upgrade head`（迁移到最新）；
@@ -41,10 +41,11 @@ Windows 直接执行 `scripts/start.bat`（Git Bash 用户先手动起数据库�
 
 不依赖一键脚本时，按下面四个步骤自行启动。
 
-**步骤 1 — 配置环境**：复制模板并（可选）填写 LLM Key：
+**步骤 1 — 配置环境**：复制模板并（可选）填写 LLM Key。注意 `.env` 须位于 `services/api/`（本地进程按当前目录读取 `.env`；根目录 `.env` 仅供 docker compose 容器模式经 env_file 读取）：
 
 ```bash
-cp .env.example .env
+cd services/api
+cp ../../.env.example .env
 ```
 
 **步骤 2 — 启动基础设施**：
@@ -95,6 +96,7 @@ npm run dev
 | `JARVIS_RATE_LIMIT_WINDOW_SECONDS` | `60` | 限流窗口（秒），超限返回 429 并带 `Retry-After` |
 | `JARVIS_ACCESS_TOKEN_MINUTES` | `15` | access token 有效期 |
 | `JARVIS_REFRESH_TOKEN_DAYS` | `7` | refresh token 有效期（轮换） |
+| `JARVIS_CORS_ORIGINS` | `["http://localhost:5173", "http://localhost"]` | CORS 白名单（逗号分隔列表），自定义域名需加入 |
 
 LLM 与嵌入均走 OpenAI 兼容协议，DeepSeek / OpenAI / 通义 / Ollama 等仅需替换 Base URL、Key 与模型名。
 
@@ -103,21 +105,23 @@ LLM 与嵌入均走 OpenAI 兼容协议，DeepSeek / OpenAI / 通义 / Ollama �
 docker-compose 内置 `monitoring` profile，一键启动 Prometheus 与 Grafana（面板与数据源自动预置，无需手工配置）：
 
 ```bash
-docker compose --profile monitoring up -d prometheus grafana
+docker compose -f infra/compose/docker-compose.yml --profile monitoring up -d prometheus grafana
 ```
 
 - Prometheus：http://localhost:9090
 - Grafana：http://localhost:3001（compose 将容器 3000 映射到宿主机 3001；已预置匿名访问与 JARVIS 面板，登录管理后台的默认账号为 `admin` / `admin`，首次登录建议修改）
 
-Prometheus 每 15 秒抓取 API 的 `/metrics`（容器网络内 `api:8000`）。核心指标：`jarvis_http_requests_total`、`jarvis_http_request_duration`、`jarvis_llm_calls_total`、`jarvis_llm_latency`、`jarvis_rag_retrievals_total`、`jarvis_llm_tokens_total`、`jarvis_errors_total`。
+Prometheus 每 15 秒抓取 API 的 `/metrics`（容器网络内 `api:8000`）。核心指标：`jarvis_http_requests_total`、`jarvis_http_request_duration_seconds`、`jarvis_llm_calls_total`、`jarvis_llm_call_duration_seconds`、`jarvis_rag_retrievals_total`、`jarvis_llm_tokens_total`、`jarvis_errors_total`。
 
 ## 5. 生产部署
+
+> **注**：`docker-compose.prod.yml` 与 `infra/k8s/` 参考清单属 M6-4 生产部署里程碑，当前切片仓库中尚不存在；以下命令描述预期形态，文件落地前不可执行。
 
 ### 5.1 生产参考（docker compose）
 
 生产参考清单位于 `infra/compose/docker-compose.prod.yml`（Caddy 自动 HTTPS + 资源限制 + 备份提示）。流程：
 
-1. 复制 `cp .env.example .env`，填写真实值（`JARVIS_JWT_SECRET` 改为强随机值、LLM/嵌入 Key、数据库凭据）；
+1. 复制 `cp .env.example .env`（compose 模式读取根目录 `.env`；按 §2.2 本地进程方式运行时 `.env` 须位于 `services/api/`），填写真实值（`JARVIS_JWT_SECRET` 改为强随机值、LLM/嵌入 Key、数据库凭据）；
 2. 启动：
 
 ```bash
@@ -165,6 +169,7 @@ docker exec -it jarvis-api alembic upgrade head
 回滚（谨慎，先备份）：
 
 ```bash
+cd services/api
 ../../.venv/Scripts/python -m alembic downgrade -1
 ```
 
@@ -189,8 +194,8 @@ API 容器启动命令本身已包含 `alembic upgrade head`，普通重启无�
 | 5433 / 6379 / 5173 / 8000 端口被占用 | 其他进程占用了端口 | 释放端口；或修改 compose 映射与启动命令端口并保持一致 |
 | 连接数据库被拒绝（`connection refused`） | Docker 未运行 / postgres 容器未启动 | `docker compose -f infra/compose/docker-compose.yml up -d postgres redis` 后重试；确认 `JARVIS_DATABASE_URL` 端口为 5433 |
 | 集成测试启动即报错「只允许连接独立测试库」 | `JARVIS_DATABASE_URL` 未指向 `jarvis_test` | 先创建测试库 `jarvis_test`（5433），并设置 `JARVIS_DATABASE_URL=postgresql+asyncpg://jarvis:jarvis@localhost:5433/jarvis_test`；**绝不能让集成测试跑在开发库 jarvis 上**（测试会 TRUNCATE 全部表） |
-| 对话返回「未配置」提示/模拟回复 | LLM 未配置 | 在 `.env` 填写 `JARVIS_LLM_BASE_URL` / `JARVIS_LLM_API_KEY` 后重启 API；RAG 无嵌入 Key 时自动降级关键词检索，属正常行为 |
+| 对话返回「未配置」提示/模拟回复 | LLM 未配置 | 在 `services/api/.env` 填写 `JARVIS_LLM_BASE_URL` / `JARVIS_LLM_API_KEY`（docker compose 容器模式为根目录 `.env`）后重启 API；RAG 无嵌入 Key 时自动降级关键词检索，属正常行为 |
 | 语音按钮不可用或无声 | 浏览器不支持（非 Chrome/Edge）或生产环境非 HTTPS | 换用 Chrome/Edge；生产环境必须 HTTPS（localhost 可豁免）；检查麦克风权限 |
 | 请求返回 429 | 触发限流（登录 5 次/分钟/IP+邮箱，聊天 30 次/分钟/用户） | 等待窗口重置，响应头 `Retry-After` 给出秒数 |
 | 前端 5173 请求被 CORS 拦截 | 前端地址不在 CORS 白名单 | 默认白名单含 `http://localhost:5173`；自定义域名需配置 `JARVIS_CORS_ORIGINS` |
-| 容器内 API 与前端无法互通 | nginx 反代未生效 | nginx 容器依赖 api 容器启动；检查 `docker compose logs web` |
+| 容器内 API 与前端无法互通 | nginx 反代未生效 | nginx 容器依赖 api 容器启动；检查 `docker compose -f infra/compose/docker-compose.yml logs web` |

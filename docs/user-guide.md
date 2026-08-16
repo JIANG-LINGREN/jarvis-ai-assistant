@@ -48,7 +48,7 @@
 
 知识库用于上传企业内部资料，让 JARVIS 基于你的文档回答带引用来源的问题。
 
-- **上传**：支持 Markdown（.md）、纯文本（.txt）、PDF；单文件不超过 2MB。上传后系统自动切片并建立索引（有嵌入 Key 时建向量索引，否则自动降级关键词索引，检索功能不受影响）。
+- **上传**：支持 Markdown（.md）、纯文本（.txt），以及 PDF（**实验性**——当前仅做 UTF-8 文本抽取，二进制 PDF 的检索内容可能不可用，建议使用 Markdown/纯文本）；单文件不超过 2MB。上传后系统自动切片并建立索引（有嵌入 Key 时建向量索引，否则自动降级关键词索引，检索功能不受影响）。
 - **文档状态**：`pending`（排队中）→ `processing`（处理中）→ `ready`（可检索）；失败显示 `failed`（可删除后重新上传）。
 - **删除**：删除文档会连同其全部切片一并清除。
 - **问答引用**：提问后自动检索知识库，回答中会标注引用来源（文档标题与片段）。示例：上传「公司员工手册.md」后，询问「年假制度是怎样的？」即可获得带引用的回答。
@@ -81,7 +81,7 @@ JARVIS 内置演示工具 `demo_sales_query`，可直接用自然语言查询种
 A：语音依赖 Web Speech API，仅 Chrome/Edge 完整支持；请确认已允许麦克风权限；生产环境必须 HTTPS（localhost 可豁免）；播报功能可在界面关闭。仍不可用时使用文本输入，功能不受影响。
 
 **Q：回复显示「未配置 LLM」之类的提示？**
-A：说明管理员未在 `.env` 中配置 LLM API Key（`JARVIS_LLM_BASE_URL` / `JARVIS_LLM_API_KEY`）。此时对话返回降级提示，其余功能（登录、知识库、演示工具）不受影响；配置后重启 API 即可恢复完整对话能力。
+A：说明管理员未配置 LLM API Key（`JARVIS_LLM_BASE_URL` / `JARVIS_LLM_API_KEY`，本地进程模式配置于 `services/api/.env`，docker compose 容器模式为根目录 `.env`）。此时对话返回降级提示，其余功能（登录、知识库、演示工具）不受影响；配置后重启 API 即可恢复完整对话能力。
 
 **Q：回答中的引用可以点击查看原文吗？**
 A：当前版本引用以标题形式展示在回答中，暂不可点击展开；查看原文请到知识库文档列表。
@@ -93,4 +93,4 @@ A：触发了限流——登录每分钟 5 次（按 IP+邮箱）、对话每分
 A：请确认格式（Markdown/文本/PDF）与大小（≤2MB）；文档状态显示 `failed` 时删除后重新上传。
 
 **Q：需要演示数据时清空了怎么办？**
-A：种子数据脚本位于 `services/api/scripts/seed.py`，可在 `services/api` 目录执行 `../../.venv/Scripts/python scripts/seed.py`（幂等，只会补齐缺失数据，不会覆盖已有内容）。
+A：种子数据脚本位于 `services/api/scripts/seed.py`，可在 `services/api` 目录执行 `../../.venv/Scripts/python scripts/seed.py`（幂等，只会补齐缺失数据，不会覆盖已有内容）。前置条件：Postgres 容器已启动（`docker compose -f infra/compose/docker-compose.yml up -d postgres`），且已设置 `JARVIS_DATABASE_URL`（或已配置 `services/api/.env`）。

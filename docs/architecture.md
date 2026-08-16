@@ -172,6 +172,6 @@ tools 模块的注册表设计（ToolSpec：JSON Schema + handler + permission�
 ## 7. 可观测性
 
 - **结构化日志**：structlog JSON 输出，`request_id` 贯穿请求，日志携带 `tenant_id` / `user_id` 字段，支持按租户/用户聚合检索。
-- **Prometheus 指标**（`/metrics`，prometheus-client）：HTTP 请求计数与延迟直方图（`jarvis_http_requests_total` / `jarvis_http_request_duration`）、LLM 调用计数与延迟（`jarvis_llm_calls_total` / `jarvis_llm_latency`）、RAG 检索计数（`jarvis_rag_retrievals_total`，按检索模式）、Token 用量（`jarvis_llm_tokens_total`）、错误计数（`jarvis_errors_total`，按模块）；路径 label 经归一化（UUID/数字/工具名等动态段替换为占位符）防止高基数拖垮时序库，`/metrics` 自身被排除避免自监控循环。
+- **Prometheus 指标**（`/metrics`，prometheus-client）：HTTP 请求计数与延迟直方图（`jarvis_http_requests_total` / `jarvis_http_request_duration_seconds`）、LLM 调用计数与延迟（`jarvis_llm_calls_total` / `jarvis_llm_call_duration_seconds`）、RAG 检索计数（`jarvis_rag_retrievals_total`，按检索模式）、Token 用量（`jarvis_llm_tokens_total`）、错误计数（`jarvis_errors_total`，按模块）；路径 label 经归一化（UUID/数字/工具名等动态段替换为占位符）防止高基数拖垮时序库，`/metrics` 自身被排除避免自监控循环。
 - **健康检查**：`/healthz` 存活（进程级）、`/readyz` 就绪（真实探测 PostgreSQL + Redis，依赖不可用返回 503 与明细），供编排系统与 ingress 探针使用。
 - **Grafana**：docker-compose 可选 profile `monitoring` 一键启动 Prometheus（9090）+ Grafana（3001），数据源与 JARVIS 面板（HTTP 流量、LLM 调用、RAG 延迟、错误率）通过 provisioning 目录自动预置，无需手工配置。

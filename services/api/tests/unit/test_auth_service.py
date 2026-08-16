@@ -38,6 +38,15 @@ async def test_login_unknown_user():
     assert exc.value.status_code == 401
 
 
+async def test_login_inactive_user():
+    session = FakeSession(users=[make_user(is_active=False)])
+    with pytest.raises(HTTPException) as exc:
+        await AuthService().async_login(
+            session, "t1", email="admin@acme.com", password="password123"
+        )
+    assert exc.value.status_code == 401
+
+
 async def test_refresh_rotation():
     raw = "raw-refresh-token-value"
     user = make_user()

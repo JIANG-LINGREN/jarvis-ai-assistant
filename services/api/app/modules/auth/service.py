@@ -6,7 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.modules.auth.models import RefreshToken, User
 from app.modules.auth.repository import get_refresh_token, get_user_by_email, get_user_by_id
 from app.modules.auth.schemas import TokenPair
@@ -16,12 +16,19 @@ def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+# bcrypt work for the unknown/inactive branch so login timing does not leak user existence
+_DUMMY_HASH = hash_password("dummy-password")
+
+
 class AuthService:
     async def async_login(
         self, session: AsyncSession, tenant_id: str, email: str, password: str
     ) -> TokenPair:
         user = await get_user_by_email(session, tenant_id, email)
-        if user is None or not verify_password(password, user.password_hash):
+        if user is None or not user.is_active:
+            verify_password(password, _DUMMY_HASH)  # pay bcrypt cost: equalize timing
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
+        if not verify_password(password, user.password_hash):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid credentials")
         return await self._issue_tokens(session, user)
 

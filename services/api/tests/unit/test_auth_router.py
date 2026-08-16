@@ -1,3 +1,5 @@
+import time
+
 import jwt as pyjwt
 import pytest
 from fakes import FakeSession, make_refresh_token, make_user
@@ -65,6 +67,27 @@ def test_login_rejects_malformed_email(client):
     assert resp.status_code == 422
 
 
+def test_login_401_responses_are_identical_for_unknown_email_and_wrong_password(make_client):
+    unknown = make_client(FakeSession(users=[]))
+    unknown_resp = unknown.post(
+        "/api/v1/auth/login",
+        json={"email": "unknown@x.com", "password": "password123"},
+    )
+    known = make_client(FakeSession(users=[make_user()]))
+    wrong_resp = known.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@acme.com", "password": "wrong-password"},
+    )
+    assert unknown_resp.status_code == wrong_resp.status_code == 401
+    assert unknown_resp.text == wrong_resp.text
+
+
+def test_refresh_rejects_unknown_token(make_client):
+    api = make_client(FakeSession(users=[make_user()]))
+    resp = api.post("/api/v1/auth/refresh", json={"refresh_token": "bogus-token"})
+    assert resp.status_code == 401
+
+
 def test_refresh_rotates_old_token(client):
     api, fake = client
     raw = "raw-refresh-value"
@@ -102,6 +125,22 @@ def test_me_returns_current_user(client):
 def test_me_rejects_garbage_token(client):
     api, _ = client
     resp = api.get("/api/v1/auth/me", headers={"Authorization": "Bearer not-a-jwt"})
+    assert resp.status_code == 401
+
+
+def test_me_rejects_token_without_user_id(make_client):
+    settings = get_settings()
+    now = int(time.time())
+    token = pyjwt.encode(
+        {
+            "type": "access", "tenant_id": "t1", "role": "admin",
+            "iat": now, "exp": now + 3600,
+        },
+        settings.jwt_secret,
+        algorithm=settings.jwt_algorithm,
+    )
+    api = make_client(FakeSession(users=[make_user()]))
+    resp = api.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
 
 
